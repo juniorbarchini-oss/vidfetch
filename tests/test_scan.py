@@ -8,7 +8,7 @@ import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.main import VERSION, app
 from app.services import yt_service
 from app.services.yt_service import scan_url
 
@@ -72,8 +72,11 @@ def test_no_bloquea(fake_ytdlp):
     server_thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]})
     server_thread.start()
     try:
+        deadline = time.monotonic() + 5
+        while not server.started:
+            assert time.monotonic() < deadline, "el servidor no arrancó"
+            time.sleep(0.02)
         with httpx.Client(trust_env=False, timeout=5) as client:
-            client.get(f"{base}/api/health")
             scan = threading.Thread(
                 target=httpx.post, args=(f"{base}/api/scan",),
                 kwargs={"json": {"url": VIDEO}, "trust_env": False},
@@ -98,4 +101,4 @@ def test_enlace_invalido():
 
 
 def test_health_informa_la_version():
-    assert TestClient(app).get("/api/health").json() == {"status": "ok", "version": "1.0.0"}
+    assert TestClient(app).get("/api/health").json() == {"status": "ok", "version": VERSION}
