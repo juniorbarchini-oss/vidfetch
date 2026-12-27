@@ -36,7 +36,8 @@ def make(tmp_path):
 
 
 def status(queue, job):
-    return queue.store.get(job)["status"]
+    with queue._lock:  # the queue saves the result and cleans up in one go
+        return queue.store.get(job)["status"]
 
 
 def test_downloads_in_order(make, fake_ytdlp, wait_until):
@@ -218,7 +219,7 @@ def test_the_old_file_survives_a_failed_or_cancelled_repeat(make, fake_ytdlp, wa
 
 
 def test_recovers_when_the_database_cannot_be_written(make, fake_ytdlp, wait_until, monkeypatch, tmp_path):
-    fake_ytdlp(OK + f'echo $$ >> {tmp_path}/pids; [ $(wc -l < {tmp_path}/pids) = 1 ] && exec sleep 30' + FINISH)
+    fake_ytdlp(f'echo $$ >> {tmp_path}/pids\n' + OK + f'[ $(wc -l < {tmp_path}/pids) = 1 ] && exec sleep 30' + FINISH)
     q = make(pause=0.05)
     real, full = q.store.update, [True]
 
