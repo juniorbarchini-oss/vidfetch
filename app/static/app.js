@@ -51,6 +51,8 @@ const videos = (n) => (n === 1 ? "1 video" : n + " videos");
 
 // --- add ---
 
+const CUT = " The list is very long, so only its first videos are counted.";
+
 let sending = false;
 
 async function add(extra = {}) {
@@ -87,10 +89,10 @@ function answer(data, extra) {
       ],
     });
   } else if (data.ask === "confirm" && data.new === 0) {
-    say(`"${data.title}": you already have or have queued all its videos (${data.count}).`);
+    say(`"${data.title}": you already have or have queued all its videos (${data.count}).` + (data.cut ? CUT : ""));
   } else if (data.ask === "confirm") {
     const some = data.new < data.count ? `, ${data.new} of them new` : "";
-    say(`"${data.title}" has ${videos(data.count)}${some}.` + (data.cut ? " Only the first ones of a very long list are shown." : ""), {
+    say(`"${data.title}" has ${videos(data.count)}${some}.` + (data.cut ? CUT : ""), {
       buttons: [button("Download " + videos(data.new), () => add({ ...extra, confirmed: true }), ""), no],
     });
   } else if (data.ask === "again") {

@@ -44,6 +44,12 @@ VIDFETCH_PASSWORD='your password'
 
 Apply it with `docker compose up -d`. Changing it closes every session.
 
+If your Compose file is from version 1.2.0 or earlier, also add this line under `environment`:
+
+```yaml
+- VIDFETCH_PASSWORD=${VIDFETCH_PASSWORD:-}
+```
+
 > [!WARNING]
 > Do not expose VidFetch to the internet, not even with a password. To use it away from home, connect through a VPN.
 

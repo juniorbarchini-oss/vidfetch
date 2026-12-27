@@ -1,4 +1,5 @@
 import json
+import os
 
 import pytest
 from fastapi.testclient import TestClient
@@ -150,4 +151,24 @@ def test_works_without_a_writable_database(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("VIDFETCH_DB", str(tmp_path / "file" / "v.db"))
     queue = main.make_queue()
     assert queue.store.count_queued() == 0
+    assert "WARNING" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("locked_item", ["file", "folder"])
+def test_works_with_a_queue_that_became_read_only(tmp_path, monkeypatch, capsys, locked_item):
+    folder = tmp_path / "config"
+    path = folder / "v.db"
+    Store(path).add([{"id": A, "quality": "1080"}])
+    item = path if locked_item == "file" else folder
+    item.chmod(0o444 if locked_item == "file" else 0o555)
+    if os.access(item, os.W_OK):
+        pytest.skip("root can write anywhere")
+    monkeypatch.setenv("VIDFETCH_DOWNLOAD_DIR", str(tmp_path / "videos"))
+    monkeypatch.setenv("VIDFETCH_DB", str(path))
+    try:
+        queue = main.make_queue()
+        queue.recover()
+        assert queue.add(B, "1080")
+    finally:
+        item.chmod(0o755)
     assert "WARNING" in capsys.readouterr().out

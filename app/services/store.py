@@ -32,7 +32,10 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._lock = threading.Lock()
         self._db.executescript(SCHEMA)
-        self._db.execute("BEGIN IMMEDIATE")  # fails here, and not later, if the file cannot be written
+        # A write that changes nothing: it fails here, and not later, if the file cannot be written.
+        self._db.execute("BEGIN IMMEDIATE")
+        version = self._db.execute("PRAGMA user_version").fetchone()[0]
+        self._db.execute(f"PRAGMA user_version = {version}")
         self._db.execute("COMMIT")
 
     def _all(self, sql, *args):

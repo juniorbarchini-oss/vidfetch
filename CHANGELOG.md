@@ -7,7 +7,7 @@
 - The progress is a single bar that moves in place, instead of a log that grows without end.
 - No separate "Analyze" step: the page says clearly when it is asking YouTube, when a video was added, and what went wrong.
 - A playlist shows how many videos it has and asks before downloading. For a video inside a playlist, it asks which one you want.
-- Tells you if you already have a video, and playlists skip the ones you have. Downloading again keeps your copy until the new one is ready.
+- Tells you if you already have a video, and playlists skip the ones you have. Downloading again keeps your copy until the new one is ready; if the name or the format changes, both files stay.
 - Qualities 1080p, 720p, 480p and best, up to 4K.
 - Optional password with `VIDFETCH_PASSWORD`.
 - A bookmark for computers and a shortcut for iPad and iPhone.
