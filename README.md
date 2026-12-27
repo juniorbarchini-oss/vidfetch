@@ -1,22 +1,21 @@
 # VidFetch
 
 Download YouTube videos and playlists to your own server from a simple web page.
-Paste a link, choose the resolution, and the file is saved in the folder you choose, ready for Jellyfin, Plex or any player.
+Paste a link, choose the quality, and the file is saved in the folder you choose, ready for Jellyfin, Plex or any player.
 
 ![VidFetch screen](docs/screenshot.png)
 
 ## What it does
 
-- Detects whether the link is a video or a playlist.
-- Downloads MP4 (H.264/AAC) up to 1080p, a format that almost every device can play.
-- Shows the progress and lets you cancel.
-- Saves the files as the user you choose, not as root.
-- Updates `yt-dlp` every time it starts.
+- **Queue:** add several links in a row and close the page. Downloads go on, and resume if the server restarts.
+- **Playlists and channels:** shows how many videos there are and asks first. Skips the ones you already have.
+- **Quality:** 1080p, 720p or 480p in MP4 (H.264/AAC when available), which almost every device can play, or the best one in MKV, up to 4K.
+- **Send from YouTube:** a bookmark for computers and a shortcut in the Share menu of iPad and iPhone.
+- **Your user:** files belong to the user you choose, not to root.
+- **Password:** optional.
+- **Up to date:** updates `yt-dlp` at startup and once a day.
 
 Only YouTube links are supported.
-
-> [!WARNING]
-> VidFetch has no password. Use it on your local network or through a VPN, and do not expose it to the internet.
 
 ## Install
 
@@ -35,14 +34,27 @@ You need Docker with Docker Compose.
    ```
 5. Open `http://SERVER-IP:8080`.
 
+### Password
+
+Without a password, anyone on your network can use VidFetch. To set one, create a `.env` file next to `docker-compose.yml`:
+
+```text
+VIDFETCH_PASSWORD='your password'
+```
+
+Apply it with `docker compose up -d`. Changing it closes every session.
+
+> [!WARNING]
+> Do not expose VidFetch to the internet, not even with a password. To use it away from home, connect through a VPN.
+
 ## Update
 
 VidFetch asks GitHub every 12 hours whether there is a new version, and also when you press "Check for updates".
 It sends no data about your installation. The page tells you, but it does not replace itself:
 
 - **With [Nucleus](https://github.com/juniorbarchini-oss/nucleus):** it detects the new version and installs it with one button.
-  If it does not start properly, it goes back to the previous one. Wait until nothing is downloading, because an update
-  interrupts downloads.
+  If it does not start properly, it goes back to the previous one. The queue is kept and the current download is
+  resumed.
 - **By hand:** write the new version in `docker-compose.yml` and run:
   ```bash
   docker compose pull && docker compose up -d
@@ -50,9 +62,12 @@ It sends no data about your installation. The page tells you, but it does not re
 
 ## Usage
 
-- A video opened from a playlist downloads only that video. To download all of it, choose the "Full playlist" mode.
-- Files are saved as `Title [ID].mp4`.
+- If you open a video from a playlist, it asks whether you want only that video or all of them.
+- Files are saved as `Title [ID].mp4`. That is how it knows which ones you have, so keep the `[ID]` in the name.
+- Live streams can be downloaded once they have ended.
+- Very long playlists and channels are limited to their first 2000 videos.
 - The "Paste" button only appears over HTTPS or on `localhost`, because of a browser restriction.
+- The bookmark and the shortcut are set up on the page itself, under "Send from YouTube".
 
 ## Configuration
 
@@ -62,14 +77,16 @@ It sends no data about your installation. The page tells you, but it does not re
 | `PGID` | Group that owns the downloaded files | `1000` |
 | `VIDFETCH_DOWNLOAD_DIR` | Downloads folder inside the container | `/downloads` |
 | `YTDLP_COOKIES_FILE` | YouTube cookies, optional | `/config/youtube_cookies.txt` |
+| `VIDFETCH_PASSWORD` | Password to log in | No password |
+| `VIDFETCH_DB` | Where the queue is saved | `/config/vidfetch.db` |
 | `UPDATE_CHECK` | `false` turns off the check every 12 hours | `true` |
 
 The cookies file gives access to your account: do not share it or upload it to any repository.
 
 ## Permissions
 
-The container starts as root to update `yt-dlp`, and then runs everything as `PUID:PGID`. If that user cannot write to the
-downloads folder, the `/config` folder or the cookies file, VidFetch changes the owner of that folder or file only. If it still
+The container starts as root to prepare the folders, and then runs everything as `PUID:PGID`. If that user cannot write to the
+downloads folder, `/config`, the queue or the cookies file, VidFetch changes the owner of that folder or file only. If it still
 cannot write, it says so in the log:
 
 ```bash
@@ -102,7 +119,6 @@ folders must already be writable by that user, and `yt-dlp` is only updated with
 
 ## Next steps
 
-- A download queue that survives restarts, and an optional password.
 - Folders, details and thumbnails for Jellyfin.
 - Following channels and getting notified about new videos.
 
@@ -112,6 +128,12 @@ With Python 3.12:
 
 ```bash
 pip install -r requirements-dev.txt && pytest
+```
+
+To open the app at `http://localhost:8080`, with `yt-dlp` and FFmpeg installed:
+
+```bash
+uvicorn app.main:app --port 8080
 ```
 
 To build the image from the code and check it with real containers:

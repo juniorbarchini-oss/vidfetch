@@ -4,6 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 ENV VIDFETCH_DOWNLOAD_DIR=/downloads
 ENV YTDLP_COOKIES_FILE=/config/youtube_cookies.txt
+ENV VIDFETCH_DB=/config/vidfetch.db
 # The user the web runs as. The container starts as root only to prepare it.
 ENV PUID=1000
 ENV PGID=1000
@@ -18,10 +19,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Official yt-dlp binary
-RUN curl -fL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp \
-    -o /usr/local/bin/yt-dlp \
-    && chmod 755 /usr/local/bin/yt-dlp
+# Official yt-dlp binary, in a folder of its own that the user of the web will own, so that it can be updated without root
+RUN mkdir /opt/yt-dlp \
+    && curl -fL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp \
+    -o /opt/yt-dlp/yt-dlp \
+    && chmod 755 /opt/yt-dlp/yt-dlp
+ENV PATH=/opt/yt-dlp:$PATH
 
 # Deno, the JavaScript runtime that yt-dlp recommends for YouTube. It goes to /usr/local/bin, where any user can run it.
 RUN curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/usr/local sh \

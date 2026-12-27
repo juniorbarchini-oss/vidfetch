@@ -1,29 +1,44 @@
 import asyncio
 import os
+import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from app.services.yt_service import scan_url
-from app.services.download_service import (
-    CONFIGURED_DOWNLOAD_DIR,
-    cancel_download,
-    get_status,
-    start_download,
-)
+from app.services import scan
+from app.services.auth import COOKIE, DAYS, Auth
+from app.services.queue import DownloadQueue
+from app.services.scan import ScanError, scan_playlist
+from app.services.store import Store
 from app.services.version import VersionCheck
+from app.services.ytdlp import Quality, link_kind, normalize_url, video_id
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-APP_DIR = BASE_DIR / "app"
-
-VERSION = "1.2.0"
+APP_DIR = Path(__file__).resolve().parent
+VERSION = "1.3.0"
 
 updates = VersionCheck(VERSION, enabled=os.environ.get("UPDATE_CHECK", "true").lower() != "false")
+SECURE_COOKIE = f"{COOKIE}-secure"  # its own name: over HTTP, a browser cannot replace a cookie set over HTTPS
+auth = Auth(os.environ.get("VIDFETCH_PASSWORD", ""))
+queue: DownloadQueue | None = None
+
+
+def make_queue() -> DownloadQueue:
+    folder = Path(os.environ.get("VIDFETCH_DOWNLOAD_DIR", "data/downloads")).expanduser().resolve()
+    folder.mkdir(parents=True, exist_ok=True)
+    path = Path(os.environ.get("VIDFETCH_DB", "data/vidfetch.db"))
+    try:
+        store = Store(path)
+    except (OSError, sqlite3.Error) as exc:
+        print(f"WARNING: the queue cannot be saved in {path} ({exc}). It will be lost on restart.", flush=True)
+        store = Store(None)
+    return DownloadQueue(store, folder)
 
 
 async def watch_versions():
@@ -35,97 +50,178 @@ async def watch_versions():
 
 @asynccontextmanager
 async def lifespan(_app):
+    global queue
+    queue = make_queue()
+    queue.start()
     watcher = asyncio.create_task(watch_versions())
     yield
     watcher.cancel()
+    scan.stop()
+    await asyncio.to_thread(queue.stop)
 
 
-app = FastAPI(title="VidFetch Web", version=VERSION, lifespan=lifespan)
-
+app = FastAPI(title="VidFetch", version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=str(APP_DIR / "templates"))
 
 
-class ScanRequest(BaseModel):
-    url: str
+def logged_in(request) -> bool:
+    return any(auth.valid(request.cookies.get(name)) for name in (COOKIE, SECURE_COOKIE))
 
 
-class DownloadRequest(BaseModel):
-    url: str
-    resolution: str
-    mode: str = "single"
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    path = request.url.path
+    # Another site cannot send this header, so it cannot give orders with your session.
+    if request.method not in ("GET", "HEAD") and request.headers.get("x-vidfetch") != "1":
+        return JSONResponse({"detail": "Request not allowed"}, 403)
+    is_open = path in ("/login", "/api/health") or path.startswith("/static/")
+    if auth.required and not is_open and not logged_in(request):
+        if path == "/":
+            here = path + (f"?{request.url.query}" if request.url.query else "")
+            return RedirectResponse(f"/login?next={quote(here, safe='')}", 303)
+        return JSONResponse({"detail": "Log in with your password"}, 401)
+    return await call_next(request)
+
+
+def page(request, name, **context):
+    response = templates.TemplateResponse(request=request, name=name, context={"version": VERSION, **context})
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.get("/", response_class=HTMLResponse)
 async def home(request: Request):
-    return templates.TemplateResponse(
-        request=request,
-        name="index.html",
-        context={
-            "app_name": "VidFetch Web",
-            "version": VERSION,
-            "fixed_destination": str(CONFIGURED_DOWNLOAD_DIR),
-        },
-    )
+    return page(request, "index.html", locked=auth.required)
 
 
 @app.get("/api/health")
 async def health():
-    return JSONResponse({"status": "ok", "version": VERSION})
+    return {"status": "ok", "version": VERSION}
 
+
+# --- password ---
+
+class Login(BaseModel):
+    password: str
+
+
+@app.get("/login", response_class=HTMLResponse)
+async def login_page(request: Request):
+    if not auth.required or logged_in(request):
+        return RedirectResponse("/", 303)
+    return page(request, "login.html")
+
+
+@app.post("/login")
+def login(body: Login, request: Request):
+    token = auth.login(body.password) if auth.required else None
+    if not token:
+        if auth.blocked():
+            raise HTTPException(429, "Too many attempts. Wait a minute.")
+        raise HTTPException(401, "The password is not correct")
+    response = JSONResponse({"ok": True})
+    https = "https" in (request.url.scheme, request.headers.get("x-forwarded-proto"))
+    response.set_cookie(
+        SECURE_COOKIE if https else COOKIE, token, max_age=DAYS * 86400, httponly=True, samesite="lax", secure=https)
+    return response
+
+
+@app.post("/logout")
+async def logout():
+    response = JSONResponse({"ok": True})
+    response.delete_cookie(COOKIE)
+    response.delete_cookie(SECURE_COOKIE, secure=True)
+    return response
+
+
+# --- queue ---
+
+class Add(BaseModel):
+    url: str
+    quality: Quality = "1080"
+    scope: Literal["video", "playlist"] | None = None  # for a link to a video inside a playlist
+    confirmed: bool = False  # the playlist, after seeing how many videos it has
+    again: bool = False  # even if it is already downloaded
+
+
+@app.post("/api/add")
+def add(body: Add):
+    """Adds to the queue, or returns in "ask" what is still to be decided."""
+    try:
+        url = normalize_url(body.url)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+    kind = link_kind(url)
+    if kind == "video_in_playlist" and not body.scope:
+        return {"ask": "scope"}
+    if kind == "collection" or (kind == "video_in_playlist" and body.scope == "playlist"):
+        return add_playlist(url, body)
+
+    video = video_id(url)
+    if video in queue.waiting():
+        raise HTTPException(409, "That video is already in the queue")
+    if not body.again and video in queue.downloaded():
+        return {"ask": "again"}
+    if queue.add(video, body.quality, body.again) is None:
+        raise HTTPException(409, "That video is already in the queue")
+    return {"added": 1, "skipped": 0}
+
+
+def add_playlist(url, body):
+    try:
+        found = scan_playlist(url)
+    except ScanError as exc:
+        queue.note(exc.detail)
+        raise HTTPException(502, str(exc)) from None
+    entries = found["entries"]
+    if not entries:
+        raise HTTPException(400, "There are no available videos in that link")
+    if body.confirmed:
+        return queue.add_many(entries, body.quality)
+    have = queue.downloaded() | queue.waiting()
+    new = sum(entry["id"] not in have for entry in entries)
+    return {"ask": "confirm", "title": found["title"], "count": len(entries), "new": new, "cut": found["cut"]}
+
+
+@app.get("/api/jobs")
+def jobs():
+    return queue.snapshot()
+
+
+@app.get("/api/log")
+def log():
+    return {"lines": queue.log()}
+
+
+@app.post("/api/jobs/cancel-all")
+def cancel_all():
+    return {"cancelled": queue.cancel_all()}
+
+
+@app.post("/api/jobs/{job}/cancel")
+def cancel(job: int):
+    if not queue.cancel(job):
+        raise HTTPException(409, "That video is no longer in the queue")
+    return {"ok": True}
+
+
+@app.post("/api/jobs/{job}/retry")
+def retry(job: int):
+    if not queue.retry(job):
+        raise HTTPException(409, "That video cannot be retried now")
+    return {"ok": True}
+
+
+# --- version ---
 
 @app.get("/api/version")
-async def api_version():
-    return JSONResponse(updates.state())
+async def version():
+    return updates.state()
 
 
 @app.post("/api/version/check")
-def api_version_check():
+def version_check():
     updates.check()
-    return JSONResponse(updates.state())
-
-
-@app.post("/api/scan")
-def api_scan(payload: ScanRequest):
-    try:
-        result = scan_url(payload.url)
-        return JSONResponse(
-            {
-                "ok": True,
-                "title": result["title"],
-                "is_playlist": result["is_playlist"],
-                "playlist_count": result["playlist_count"],
-                "resolutions": result["resolutions"],
-            }
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Could not analyze the link: {exc}")
-
-
-@app.post("/api/download")
-async def api_download(payload: DownloadRequest):
-    try:
-        start_download(payload.url, payload.resolution, payload.mode)
-        return JSONResponse({"ok": True, "message": "Download started"})
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Could not start the download: {exc}")
-
-
-@app.post("/api/cancel")
-async def api_cancel():
-    try:
-        cancelled = cancel_download()
-        return JSONResponse({"ok": True, "cancelled": cancelled})
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Could not cancel: {exc}")
-
-
-@app.get("/api/status")
-async def api_status():
-    return JSONResponse(get_status())
+    return updates.state()
