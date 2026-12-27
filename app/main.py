@@ -1,3 +1,6 @@
+import asyncio
+import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -13,13 +16,31 @@ from app.services.download_service import (
     get_status,
     start_download,
 )
+from app.services.version import VersionCheck
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 APP_DIR = BASE_DIR / "app"
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
-app = FastAPI(title="VidFetch Web", version=VERSION)
+updates = VersionCheck(VERSION, enabled=os.environ.get("UPDATE_CHECK", "true").lower() != "false")
+
+
+async def watch_versions():
+    while True:
+        if updates.due():
+            await asyncio.to_thread(updates.check)
+        await asyncio.sleep(600)
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    watcher = asyncio.create_task(watch_versions())
+    yield
+    watcher.cancel()
+
+
+app = FastAPI(title="VidFetch Web", version=VERSION, lifespan=lifespan)
 
 app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=str(APP_DIR / "templates"))
@@ -42,6 +63,7 @@ async def home(request: Request):
         name="index.html",
         context={
             "app_name": "VidFetch Web",
+            "version": VERSION,
             "fixed_destination": str(CONFIGURED_DOWNLOAD_DIR),
         },
     )
@@ -50,6 +72,17 @@ async def home(request: Request):
 @app.get("/api/health")
 async def health():
     return JSONResponse({"status": "ok", "version": VERSION})
+
+
+@app.get("/api/version")
+async def api_version():
+    return JSONResponse(updates.state())
+
+
+@app.post("/api/version/check")
+def api_version_check():
+    updates.check()
+    return JSONResponse(updates.state())
 
 
 @app.post("/api/scan")

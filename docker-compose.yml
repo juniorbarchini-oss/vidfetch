@@ -1,6 +1,6 @@
 services:
   vidfetch-web:
-    image: ghcr.io/juniorbarchini-oss/vidfetch:latest
+    image: ghcr.io/juniorbarchini-oss/vidfetch:1.1.0
     container_name: vidfetch-web
     ports:
       - "8080:8080"

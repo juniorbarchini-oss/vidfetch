@@ -258,6 +258,43 @@ window.addEventListener("DOMContentLoaded", () => {
   if (downloadBtn) downloadBtn.addEventListener("click", startDownload);
   if (cancelBtn) cancelBtn.addEventListener("click", cancelDownload);
 
+  const versionBox = document.getElementById("version-box");
+  const versionLink = document.getElementById("version-link");
+  const versionBtn = document.getElementById("version-btn");
+
+  function showVersion(data) {
+    const when = data.checked_at
+      ? " Revisado: " + new Date(data.checked_at).toLocaleString() + "."
+      : "";
+    const news = data.available
+      ? "Hay una versión nueva: " + data.latest + ". Actualiza el contenedor para instalarla."
+      : data.checked_at ? "Tienes la última versión." : "Sin revisar todavía.";
+    versionBox.textContent = (data.error ? data.error + " " : "") + news + when;
+    versionLink.hidden = !data.available;
+    if (data.available) versionLink.href = data.url;
+  }
+
+  async function loadVersion(manual) {
+    versionBtn.disabled = manual;
+    if (manual) versionBox.textContent = "Buscando...";
+    try {
+      const res = manual
+        ? await fetch("/api/version/check", { method: "POST" })
+        : await fetch("/api/version");
+      if (!res.ok) throw new Error(res.status);
+      showVersion(await res.json());
+    } catch (err) {
+      versionBox.textContent = "No se pudo revisar. Prueba otra vez.";
+      console.error(err);
+    } finally {
+      versionBtn.disabled = false;
+    }
+  }
+
+  versionBtn.addEventListener("click", () => loadVersion(true));
+  loadVersion(false);
+  setInterval(() => loadVersion(false), 10 * 60 * 1000);
+
   appendLog("Interfaz lista.");
   refreshStatus();
 });

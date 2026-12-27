@@ -68,7 +68,7 @@ def test_no_bloquea(fake_ytdlp):
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     base = f"http://127.0.0.1:{sock.getsockname()[1]}"
-    server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+    server = uvicorn.Server(uvicorn.Config(app, log_level="error", lifespan="off"))
     server_thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]})
     server_thread.start()
     try:

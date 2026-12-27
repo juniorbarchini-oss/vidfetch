@@ -56,6 +56,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: La imagen arranca y queda sana, incluso sin internet
+        run: |
+          docker build -t prueba .
+          docker run -d --name prueba --network none prueba
+          for _ in $(seq 60); do
+            state=$(docker inspect -f '{{.State.Health.Status}}' prueba)
+            [ "$state" = healthy ] && break
+            sleep 2
+          done
+          docker logs prueba
+          [ "$state" = healthy ]
+          docker rm -f prueba
+
       - uses: docker/metadata-action@v5
         id: meta
         with:

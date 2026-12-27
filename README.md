@@ -31,11 +31,17 @@ Necesitas Docker con Docker Compose.
    ```
 4. Abre `http://IP-DEL-SERVIDOR:8080`.
 
-Para actualizar:
+## Actualizar
 
-```bash
-docker compose pull && docker compose up -d
-```
+VidFetch pregunta a GitHub cada 12 horas si hay una versión nueva, y también con el botón «Buscar actualizaciones».
+No envía datos de tu instalación. La página avisa, pero no se reemplaza a sí misma:
+
+- **Con [Nucleus](https://github.com/juniorbarchini-oss/nucleus):** detecta la versión nueva y la instala con un botón. Si no
+  arranca bien, vuelve a la anterior. Espera a que no haya descargas en curso, porque se interrumpen.
+- **A mano:** escribe la versión nueva en `docker-compose.yml` y ejecuta:
+  ```bash
+  docker compose pull && docker compose up -d
+  ```
 
 ## Uso
 
@@ -49,6 +55,7 @@ docker compose pull && docker compose up -d
 |---|---|---|
 | `VIDFETCH_DOWNLOAD_DIR` | Carpeta de descargas dentro del contenedor | `/downloads` |
 | `YTDLP_COOKIES_FILE` | Cookies de YouTube, opcionales | `/config/youtube_cookies.txt` |
+| `UPDATE_CHECK` | `false` desactiva la revisión cada 12 horas | `true` |
 
 El archivo de cookies da acceso a tu cuenta: no lo compartas ni lo subas a ningún repositorio.
 
@@ -88,7 +95,7 @@ pip install -r requirements-dev.txt && pytest
 Para compilar la imagen desde el código:
 
 ```bash
-docker build -t ghcr.io/juniorbarchini-oss/vidfetch:latest .
+docker build -t vidfetch .
 ```
 
 ## Aviso legal

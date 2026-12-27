@@ -138,3 +138,20 @@ button.secondary:hover {
     font-size: 1.9rem;
   }
 }
+
+.version-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.version-card button {
+  flex: 0 1 auto;
+  width: auto;
+}
+
+.version-card a {
+  color: inherit;
+}

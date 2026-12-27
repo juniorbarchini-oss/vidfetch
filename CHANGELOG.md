@@ -1,5 +1,11 @@
 # Cambios
 
+## 1.1.0 — 2026-12-27
+
+- Avisa cuando hay una versión nueva: lo revisa cada 12 horas y con el botón «Buscar actualizaciones».
+- El contenedor informa de si funciona bien, para que quien lo actualiza pueda volver atrás si algo falla.
+- Los archivos de Compose llevan una versión fija, que es lo que Nucleus necesita para actualizarlo.
+
 ## 1.0.0 — 2026-12-27
 
 Primera versión pública.
