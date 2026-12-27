@@ -1,4 +1,4 @@
-"""Lo común a todas las llamadas a yt-dlp: enlaces admitidos y comando base."""
+"""What every call to yt-dlp shares: supported links and base command."""
 import os
 import re
 from pathlib import Path
@@ -19,21 +19,21 @@ LinkKind = Literal["video", "video_in_playlist", "collection"]
 def normalize_url(raw: str) -> str:
     url = (raw or "").strip()
     if not url:
-        raise ValueError("Falta el enlace")
+        raise ValueError("The link is missing")
     if not re.match(r"[a-z][a-z0-9+.-]*://", url, re.IGNORECASE):
         url = f"https://{url}"
     try:
         parts = urlsplit(url)
         host = parts.hostname
     except ValueError:
-        raise ValueError("El enlace no es válido") from None
+        raise ValueError("The link is not valid") from None
     if parts.scheme not in ("http", "https") or host not in YOUTUBE_HOSTS:
-        raise ValueError("Solo se admiten enlaces de YouTube")
+        raise ValueError("Only YouTube links are supported")
     return url
 
 
 def link_kind(url: str) -> LinkKind:
-    """"collection" es una playlist o un canal, sin un video concreto."""
+    """"collection" is a playlist or a channel, without a specific video."""
     parts = urlsplit(url)
     query = parse_qs(parts.query)
     has_video = (

@@ -3,12 +3,12 @@ import subprocess
 
 from app.services.ytdlp import build_base_cmd, link_kind, normalize_url
 
-SCAN_TIMEOUT = 90  # segundos
+SCAN_TIMEOUT = 90  # seconds
 PLAYLIST_RESOLUTIONS = ["1080", "720", "480"]
 
 
 def extract_resolutions(formats):
-    """Solo alturas en H.264, que son las que la descarga entrega."""
+    """Only the H.264 heights, which are the ones the download delivers."""
     heights = {
         int(item["height"])
         for item in formats
@@ -28,7 +28,7 @@ def scan_url(url: str) -> dict:
             cmd, capture_output=True, text=True, check=True, timeout=SCAN_TIMEOUT
         )
     except subprocess.TimeoutExpired:
-        raise RuntimeError("YouTube tardó demasiado en responder. Prueba otra vez.") from None
+        raise RuntimeError("YouTube took too long to respond. Try again.") from None
     except subprocess.CalledProcessError as exc:
         raise RuntimeError((exc.stderr or exc.stdout or str(exc)).strip()) from exc
 
@@ -38,7 +38,7 @@ def scan_url(url: str) -> dict:
         else extract_resolutions(info.get("formats") or [])
     )
     return {
-        "title": info.get("title") or "Sin título",
+        "title": info.get("title") or "Untitled",
         "is_playlist": is_playlist,
         "playlist_count": len(info.get("entries") or []),
         "resolutions": ["best", *resolutions],

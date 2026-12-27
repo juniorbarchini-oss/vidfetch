@@ -1,4 +1,4 @@
-console.log("VidFetch app.js cargado correctamente");
+console.log("VidFetch app.js loaded");
 
 window.addEventListener("DOMContentLoaded", () => {
   const urlInput = document.getElementById("url-input");
@@ -35,7 +35,7 @@ window.addEventListener("DOMContentLoaded", () => {
     items.forEach((item) => {
       const option = document.createElement("option");
       option.value = item;
-      option.textContent = item === "best" ? "Máxima disponible" : item + "p";
+      option.textContent = item === "best" ? "Best available" : item + "p";
       resolutionSelect.appendChild(option);
     });
   }
@@ -63,42 +63,42 @@ window.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  // Con un enlace nuevo no se hereda "Playlist completa" del anterior.
+  // A new link does not inherit "Full playlist" from the previous one.
   function resetMode() {
     modeSelect.value = "single";
   }
 
   async function pasteClipboard() {
-    appendLog("Click en Pegar detectado.");
+    appendLog("Paste clicked.");
     try {
       const text = await navigator.clipboard.readText();
       if (text) {
         urlInput.value = text;
         resetMode();
-        appendLog("URL pegada desde portapapeles.");
+        appendLog("Link pasted from the clipboard.");
       } else {
-        appendLog("El portapapeles está vacío.");
+        appendLog("The clipboard is empty.");
       }
     } catch (err) {
-      appendLog("No se pudo leer el portapapeles.");
+      appendLog("Could not read the clipboard.");
       console.error(err);
     }
   }
 
   async function scanVideo() {
-    appendLog("Click en Analizar detectado.");
+    appendLog("Analyze clicked.");
 
     const url = (urlInput.value || "").trim();
     if (!url) {
-      appendLog("Falta el enlace.");
-      statusBox.textContent = "Falta URL";
+      appendLog("The link is missing.");
+      statusBox.textContent = "Link missing";
       return;
     }
 
-    statusBox.textContent = "Analizando...";
-    titleBox.textContent = "Analizando...";
+    statusBox.textContent = "Analyzing...";
+    titleBox.textContent = "Analyzing...";
     queueBox.textContent = "-";
-    appendLog("Analizando URL: " + url);
+    appendLog("Analyzing link: " + url);
 
     try {
       const res = await fetch("/api/scan", {
@@ -112,27 +112,27 @@ window.addEventListener("DOMContentLoaded", () => {
       const data = await res.json();
 
       if (!res.ok) {
-        throw new Error(data.detail || "Error desconocido");
+        throw new Error(data.detail || "Unknown error");
       }
 
-      titleBox.textContent = data.title || "Sin título";
+      titleBox.textContent = data.title || "Untitled";
       setResolutions(data.resolutions || ["best"]);
 
       if (data.is_playlist) {
-        queueBox.textContent = String(data.playlist_count || 0) + " elementos";
+        queueBox.textContent = String(data.playlist_count || 0) + " items";
         modeSelect.value = "playlist";
-        appendLog("Playlist detectada: " + data.title);
+        appendLog("Playlist detected: " + data.title);
       } else {
         queueBox.textContent = "-";
         modeSelect.value = "single";
-        appendLog("Video detectado: " + data.title);
+        appendLog("Video detected: " + data.title);
       }
 
-      appendLog("Resoluciones: " + (data.resolutions || []).join(", "));
-      statusBox.textContent = "Análisis completado";
+      appendLog("Resolutions: " + (data.resolutions || []).join(", "));
+      statusBox.textContent = "Analysis completed";
     } catch (err) {
       statusBox.textContent = "Error";
-      titleBox.textContent = "Error al analizar";
+      titleBox.textContent = "Analysis failed";
       appendLog("ERROR: " + err.message);
       console.error(err);
     }
@@ -144,15 +144,15 @@ window.addEventListener("DOMContentLoaded", () => {
     const mode = modeSelect.value || "single";
 
     if (!url) {
-      appendLog("Falta URL para descargar.");
-      statusBox.textContent = "Falta URL";
+      appendLog("There is no link to download.");
+      statusBox.textContent = "Link missing";
       return;
     }
 
-    appendLog("Solicitando descarga en resolución: " + resolution);
-    appendLog("Modo de descarga: " + mode);
-    appendLog("Destino fijo del servidor: " + destinationInput.value);
-    statusBox.textContent = "Iniciando descarga...";
+    appendLog("Requesting download at resolution: " + resolution);
+    appendLog("Download mode: " + mode);
+    appendLog("Folder on the server: " + destinationInput.value);
+    statusBox.textContent = "Starting download...";
 
     try {
       const res = await fetch("/api/download", {
@@ -170,7 +170,7 @@ window.addEventListener("DOMContentLoaded", () => {
       const data = await res.json();
 
       if (!res.ok) {
-        throw new Error(data.detail || "No se pudo iniciar la descarga");
+        throw new Error(data.detail || "Could not start the download");
       }
 
       appendLog(data.message || "Download started");
@@ -183,7 +183,7 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 
   async function cancelDownload() {
-    appendLog("Solicitando cancelación...");
+    appendLog("Requesting cancellation...");
 
     try {
       const res = await fetch("/api/cancel", {
@@ -193,16 +193,16 @@ window.addEventListener("DOMContentLoaded", () => {
       const data = await res.json();
 
       if (!res.ok) {
-        throw new Error(data.detail || "No se pudo cancelar");
+        throw new Error(data.detail || "Could not cancel");
       }
 
       if (data.cancelled) {
-        appendLog("Cancelación enviada.");
+        appendLog("Cancellation sent.");
       } else {
-        appendLog("No había descarga activa para cancelar.");
+        appendLog("There was no active download to cancel.");
       }
     } catch (err) {
-      appendLog("ERROR al cancelar: " + err.message);
+      appendLog("ERROR while cancelling: " + err.message);
       console.error(err);
     }
   }
@@ -226,7 +226,7 @@ window.addEventListener("DOMContentLoaded", () => {
         titleBox.textContent = data.title;
       }
 
-      // El servidor guarda solo las últimas líneas: la cantidad deja de cambiar, el texto no.
+      // The server keeps only the last lines: their number stops changing, their text does not.
       const logText = (data.logs || []).join("\n");
       if (logText !== lastLogText) {
         updateLogContent(logText);
@@ -246,7 +246,7 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 
   if (pasteBtn) {
-    // El navegador solo permite leer el portapapeles con HTTPS o en localhost.
+    // Browsers only allow reading the clipboard over HTTPS or on localhost.
     if (navigator.clipboard?.readText) {
       pasteBtn.addEventListener("click", pasteClipboard);
     } else {
@@ -264,11 +264,11 @@ window.addEventListener("DOMContentLoaded", () => {
 
   function showVersion(data) {
     const when = data.checked_at
-      ? " Revisado: " + new Date(data.checked_at).toLocaleString() + "."
+      ? " Checked: " + new Date(data.checked_at).toLocaleString() + "."
       : "";
     const news = data.available
-      ? "Hay una versión nueva: " + data.latest + ". Actualiza el contenedor para instalarla."
-      : data.checked_at ? "Tienes la última versión." : "Sin revisar todavía.";
+      ? "A new version is available: " + data.latest + ". Update the container to install it."
+      : data.checked_at ? "You have the latest version." : "Not checked yet.";
     versionBox.textContent = (data.error ? data.error + " " : "") + news + when;
     versionLink.hidden = !data.available;
     if (data.available) versionLink.href = data.url;
@@ -276,7 +276,7 @@ window.addEventListener("DOMContentLoaded", () => {
 
   async function loadVersion(manual) {
     versionBtn.disabled = manual;
-    if (manual) versionBox.textContent = "Buscando...";
+    if (manual) versionBox.textContent = "Checking...";
     try {
       const res = manual
         ? await fetch("/api/version/check", { method: "POST" })
@@ -284,7 +284,7 @@ window.addEventListener("DOMContentLoaded", () => {
       if (!res.ok) throw new Error(res.status);
       showVersion(await res.json());
     } catch (err) {
-      versionBox.textContent = "No se pudo revisar. Prueba otra vez.";
+      versionBox.textContent = "Could not check. Try again.";
       console.error(err);
     } finally {
       versionBtn.disabled = false;
@@ -295,6 +295,6 @@ window.addEventListener("DOMContentLoaded", () => {
   loadVersion(false);
   setInterval(() => loadVersion(false), 10 * 60 * 1000);
 
-  appendLog("Interfaz lista.");
+  appendLog("Page ready.");
   refreshStatus();
 });

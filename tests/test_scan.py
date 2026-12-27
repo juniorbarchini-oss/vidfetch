@@ -14,7 +14,7 @@ from app.services.yt_service import scan_url
 
 VIDEO = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 VIDEO_JSON = json.dumps({
-    "title": "Un video",
+    "title": "A video",
     "formats": [
         {"height": 1080, "vcodec": "avc1.64", "ext": "mp4"},
         {"height": 720, "vcodec": "avc1.4d", "ext": "mp4"},
@@ -24,7 +24,7 @@ VIDEO_JSON = json.dumps({
     ],
 })
 PLAYLIST_JSON = json.dumps({
-    "_type": "playlist", "title": "Una lista",
+    "_type": "playlist", "title": "A list",
     "entries": [{"id": "a"}, {"id": "b"}, {"id": "c"}],
 })
 
@@ -35,12 +35,12 @@ def test_video(fake_ytdlp):
     sent = args.read_text().splitlines()
     assert sent[-2:] == ["--", VIDEO]
     assert "--no-playlist" in sent
-    assert result["title"] == "Un video"
+    assert result["title"] == "A video"
     assert result["is_playlist"] is False
     assert result["resolutions"] == ["best", "1080", "720"]
 
 
-def test_video_en_playlist(fake_ytdlp):
+def test_video_in_playlist(fake_ytdlp):
     args = fake_ytdlp(f"echo '{VIDEO_JSON}'")
     result = scan_url(VIDEO + "&list=PL1")
     assert "--no-playlist" in args.read_text().splitlines()
@@ -56,14 +56,14 @@ def test_playlist(fake_ytdlp):
     assert result["resolutions"] == ["best", "1080", "720", "480"]
 
 
-def test_tiempo_agotado(fake_ytdlp, monkeypatch):
+def test_timeout(fake_ytdlp, monkeypatch):
     fake_ytdlp("exec sleep 5")
     monkeypatch.setattr(yt_service, "SCAN_TIMEOUT", 0.2)
-    with pytest.raises(RuntimeError, match="tardó demasiado"):
+    with pytest.raises(RuntimeError, match="took too long"):
         scan_url(VIDEO)
 
 
-def test_no_bloquea(fake_ytdlp):
+def test_does_not_block(fake_ytdlp):
     fake_ytdlp(f"sleep 1; echo '{VIDEO_JSON}'")
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
@@ -74,7 +74,7 @@ def test_no_bloquea(fake_ytdlp):
     try:
         deadline = time.monotonic() + 5
         while not server.started:
-            assert time.monotonic() < deadline, "el servidor no arrancó"
+            assert time.monotonic() < deadline, "the server did not start"
             time.sleep(0.02)
         with httpx.Client(trust_env=False, timeout=5) as client:
             scan = threading.Thread(
@@ -86,7 +86,7 @@ def test_no_bloquea(fake_ytdlp):
             start = time.monotonic()
             assert client.get(f"{base}/api/health").status_code == 200
             elapsed = time.monotonic() - start
-            assert scan.is_alive(), "el análisis terminó antes de medir"
+            assert scan.is_alive(), "the scan ended before measuring"
             scan.join()
         assert elapsed < 0.5
     finally:
@@ -94,11 +94,11 @@ def test_no_bloquea(fake_ytdlp):
         server_thread.join()
 
 
-def test_enlace_invalido():
+def test_invalid_link():
     response = TestClient(app).post("/api/scan", json={"url": "https://vimeo.com/1"})
     assert response.status_code == 400
     assert "YouTube" in response.json()["detail"]
 
 
-def test_health_informa_la_version():
+def test_health_reports_the_version():
     assert TestClient(app).get("/api/health").json() == {"status": "ok", "version": VERSION}

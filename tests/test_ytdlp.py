@@ -14,7 +14,7 @@ ID = "dQw4w9WgXcQ"
     (f"https://music.youtube.com/watch?v={ID}&list=PL1", "video_in_playlist"),
     (f"https://youtu.be/{ID}?list=PL1", "video_in_playlist"),
     ("https://www.youtube.com/playlist?list=PL1", "collection"),
-    ("https://www.youtube.com/@canal/videos", "collection"),
+    ("https://www.youtube.com/@channel/videos", "collection"),
 ])
 def test_link_kind(raw, kind):
     url = normalize_url(raw)
@@ -23,14 +23,14 @@ def test_link_kind(raw, kind):
 
 @pytest.mark.parametrize("raw", [
     "", "--exec=rm", "file:///etc/passwd", "https://vimeo.com/1",
-    "https://youtube.com.malo.net/watch?v=1", "https://malo.net/?u=youtube.com",
+    "https://youtube.com.evil.example/watch?v=1", "https://evil.example/?u=youtube.com",
     "https://[youtube.com/watch?v=1",
 ])
-def test_rechaza(raw):
+def test_rejects(raw):
     with pytest.raises(ValueError):
         normalize_url(raw)
 
 
-def test_enlace_roto_se_explica_en_espanol():
-    with pytest.raises(ValueError, match="enlace"):
+def test_a_broken_link_is_explained():
+    with pytest.raises(ValueError, match="link is not valid"):
         normalize_url("https://[youtube.com/watch?v=1")

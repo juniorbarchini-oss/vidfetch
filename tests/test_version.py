@@ -22,7 +22,7 @@ def test_later(a, b, expected):
     assert later(a, b) is expected
 
 
-def test_avisa_de_una_version_nueva():
+def test_reports_a_new_version():
     check = VersionCheck("1.0.0", ask=lambda: {"tag_name": "v1.1.0"})
     check.check()
     state = check.state()
@@ -31,14 +31,14 @@ def test_avisa_de_una_version_nueva():
     assert state["checked_at"]
 
 
-def test_al_dia():
+def test_up_to_date():
     check = VersionCheck("1.1.0", ask=lambda: {"tag_name": "v1.1.0"})
     check.check()
     assert check.state()["available"] is False
 
 
-def test_un_fallo_conserva_lo_que_ya_se_sabia():
-    answers = [{"tag_name": "v1.1.0"}, OSError("sin red")]
+def test_a_failure_keeps_what_was_known():
+    answers = [{"tag_name": "v1.1.0"}, OSError("no network")]
 
     def ask():
         answer = answers.pop(0)
@@ -53,7 +53,7 @@ def test_un_fallo_conserva_lo_que_ya_se_sabia():
     assert "GitHub" in check.state()["error"]
 
 
-def test_revisa_cada_12_horas_tambien_tras_un_fallo():
+def test_checks_every_12_hours_also_after_a_failure():
     clock = [0.0]
 
     def ask():
@@ -68,27 +68,27 @@ def test_revisa_cada_12_horas_tambien_tras_un_fallo():
     assert check.due()
 
 
-def test_se_puede_desactivar():
+def test_can_be_disabled():
     assert not VersionCheck("1.0.0", enabled=False).due()
 
 
-def test_github_ocupado_se_explica(monkeypatch):
+def test_busy_github_is_explained(monkeypatch):
     def refuse(*args, **kwargs):
         raise urllib.error.HTTPError("https://api.github.com", 403, "rate limit", {}, io.BytesIO())
     monkeypatch.setattr(version.urllib.request, "urlopen", refuse)
     check = VersionCheck("1.0.0")
     check.check()
-    assert "ocupado" in check.state()["error"]
+    assert "busy" in check.state()["error"]
 
 
-def test_boton_revisar(monkeypatch):
+def test_check_button(monkeypatch):
     monkeypatch.setattr(main, "updates", VersionCheck("1.0.0", ask=lambda: {"tag_name": "v1.1.0"}))
     client = TestClient(main.app)
     assert client.get("/api/version").json()["latest"] is None
     assert client.post("/api/version/check").json()["latest"] == "1.1.0"
 
 
-def test_todo_lleva_la_misma_version():
+def test_everything_has_the_same_version():
     for name in ("docker-compose.yml", "docker-compose.zimaos.yml"):
         assert f"image: ghcr.io/juniorbarchini-oss/vidfetch:{main.VERSION}\n" in (ROOT / name).read_text()
     assert re.search(rf"^## {re.escape(main.VERSION)}\b", (ROOT / "CHANGELOG.md").read_text(), re.M)

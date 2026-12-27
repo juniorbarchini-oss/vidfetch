@@ -1,7 +1,7 @@
-name: Probar y publicar
+name: Test and publish
 
-# Para publicar una versión basta con cambiar VERSION en app/main.py y anotarla en CHANGELOG.md:
-# al llegar a main se publica la imagen y, después, la versión en GitHub.
+# To publish a version, change VERSION in app/main.py and describe it in CHANGELOG.md:
+# when it reaches main, the image is published first and then the GitHub release.
 on:
   push:
 
@@ -24,6 +24,20 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: pytest
 
+  # On main, the publish job checks the same image that it publishes.
+  image:
+    needs: test
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the image with real containers
+        run: |
+          docker build -t vidfetch-check .
+          tests/image.sh vidfetch-check
+
   publish:
     needs: test
     if: github.ref == 'refs/heads/main'
@@ -36,7 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: ¿Es una versión nueva?
+      - name: Is this a new version?
         id: version
         run: |
           version=$(sed -n 's/^VERSION = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' app/main.py)
@@ -56,18 +70,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: La imagen arranca y queda sana, incluso sin internet
+      - name: Check the image with real containers
         run: |
-          docker build -t prueba .
-          docker run -d --name prueba --network none prueba
-          for _ in $(seq 60); do
-            state=$(docker inspect -f '{{.State.Health.Status}}' prueba)
-            [ "$state" = healthy ] && break
-            sleep 2
-          done
-          docker logs prueba
-          [ "$state" = healthy ]
-          docker rm -f prueba
+          docker build -t vidfetch-check .
+          tests/image.sh vidfetch-check
 
       - uses: docker/metadata-action@v5
         id: meta
@@ -86,10 +92,10 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
-      - name: Publicar la versión en GitHub
+      - name: Publish the release on GitHub
         if: steps.version.outputs.new == 'true'
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          awk -v v="## $VERSION" 'index($0, v) == 1 {on=1; next} /^## / {on=0} on' CHANGELOG.md > notas.md
-          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "VidFetch $VERSION" --notes-file notas.md
+          awk -v v="## $VERSION" 'index($0, v) == 1 {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "VidFetch $VERSION" --notes-file notes.md

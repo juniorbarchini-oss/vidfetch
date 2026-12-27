@@ -15,7 +15,7 @@ CONFIGURED_DOWNLOAD_DIR = Path(
 ).expanduser().resolve()
 CONFIGURED_DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
-# Evita que una cancelación se cruce con el arranque del proceso.
+# Keeps a cancellation from overlapping with the start of the process.
 process_lock = threading.Lock()
 
 job_state = {
@@ -91,15 +91,15 @@ def parse_playlist_position(line: str):
 
 def start_download(url: str, resolution_label: str, mode: str = "single"):
     if job_state["running"]:
-        raise RuntimeError("Ya hay una descarga en progreso")
+        raise RuntimeError("A download is already in progress")
 
     url = normalize_url(url)
     resolution_value = resolve_resolution_value(resolution_label)
     mode = "playlist" if mode == "playlist" else "single"
     if mode == "single" and link_kind(url) == "collection":
         raise ValueError(
-            "Este enlace es una playlist o un canal. "
-            "Para descargar todos sus videos, elige el modo «Playlist completa»."
+            "This link is a playlist or a channel. "
+            "To download all its videos, choose the \"Full playlist\" mode."
         )
 
     job_state["status"] = "starting"
@@ -113,14 +113,14 @@ def start_download(url: str, resolution_label: str, mode: str = "single"):
     job_state["destination"] = str(CONFIGURED_DOWNLOAD_DIR)
     job_state["mode"] = mode
 
-    append_log(f"Iniciando descarga: {url}")
-    append_log(f"Resolución elegida: {resolution_label}")
-    append_log(f"Modo: {mode}")
-    append_log(f"Destino fijo del servidor: {CONFIGURED_DOWNLOAD_DIR}")
+    append_log(f"Starting download: {url}")
+    append_log(f"Resolution: {resolution_label}")
+    append_log(f"Mode: {mode}")
+    append_log(f"Folder on the server: {CONFIGURED_DOWNLOAD_DIR}")
     if COOKIES_FILE.exists():
-        append_log(f"Usando cookies: {COOKIES_FILE}")
+        append_log(f"Using cookies: {COOKIES_FILE}")
     else:
-        append_log("Sin archivo de cookies; YouTube puede bloquear la extracción.")
+        append_log("No cookies file; YouTube may block the download.")
 
     thread = threading.Thread(
         target=_download_worker,
@@ -148,12 +148,12 @@ def _download_worker(url: str, resolution_value: str, mode: str):
             "--", url,
         ])
 
-        append_log("Comando:")
+        append_log("Command:")
         append_log(" ".join(f'"{c}"' if " " in c else c for c in cmd))
 
         with process_lock:
             if job_state["status"] == "cancelled":
-                append_log("Descarga cancelada por el usuario.")
+                append_log("Download cancelled by the user.")
                 return
             process = subprocess.Popen(
                 cmd,
@@ -161,7 +161,7 @@ def _download_worker(url: str, resolution_value: str, mode: str):
                 stderr=subprocess.STDOUT,
                 text=True,
                 bufsize=1,
-                start_new_session=True,  # permite detener también a ffmpeg
+                start_new_session=True,  # so that ffmpeg can be stopped too
             )
             job_state["process"] = process
             job_state["status"] = "downloading"
@@ -189,23 +189,23 @@ def _download_worker(url: str, resolution_value: str, mode: str):
 
             queue_info = parse_playlist_position(line)
             if queue_info:
-                job_state["queue"] = f'{queue_info["current"]} de {queue_info["total"]}'
+                job_state["queue"] = f'{queue_info["current"]} of {queue_info["total"]}'
 
         code = process.wait()
         job_state["process"] = None
 
         if job_state["status"] == "cancelled":
-            append_log("Descarga cancelada por el usuario.")
+            append_log("Download cancelled by the user.")
         elif code == 0:
             job_state["status"] = "completed"
             job_state["progress"] = 100.0
-            append_log(f"Descarga completada en: {CONFIGURED_DOWNLOAD_DIR}")
+            append_log(f"Download completed in: {CONFIGURED_DOWNLOAD_DIR}")
         else:
             job_state["status"] = "error"
-            append_log(f"ERROR: la descarga terminó con código {code}")
+            append_log(f"ERROR: the download ended with code {code}")
             if mode == "playlist":
-                # Se repiten al final: el progreso de los demás videos ya los borró del registro.
-                append_log("No se pudo descargar todo. Errores:")
+                # Repeated at the end, because the progress of the other videos has pushed them out of the log.
+                append_log("Some videos could not be downloaded. Errors:")
                 for error in errors[-50:]:
                     append_log(error)
 
@@ -218,7 +218,7 @@ def _download_worker(url: str, resolution_value: str, mode: str):
 
 
 def cancel_download():
-    """Pide parar; "running" sigue activo hasta que el proceso termina de verdad."""
+    """Asks it to stop; "running" stays true until the process has really ended."""
     with process_lock:
         if not job_state["running"] or job_state["status"] == "cancelled":
             return False
@@ -226,7 +226,7 @@ def cancel_download():
         if process and process.poll() is not None:
             return False
         job_state["status"] = "cancelled"
-        append_log("Cancelando descarga...")
+        append_log("Cancelling the download...")
         if process:
             os.killpg(process.pid, signal.SIGTERM)
         return True

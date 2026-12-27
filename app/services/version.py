@@ -1,6 +1,6 @@
-"""Qué versión es esta y si hay otra más nueva en GitHub. Solo avisa: instalarla es cosa de quien gestiona el contenedor.
+"""Which version this is and whether GitHub has a newer one. It only tells: installing it is up to whoever manages the container.
 
-Hace lo mismo que Nucleus: una consulta cada 12 horas o cuando alguien la pide, sin enviar datos de la instalación.
+Works like Nucleus: one request every 12 hours or when someone asks for it, without sending any data about the installation.
 """
 import json
 import re
@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 
 REPOSITORY = "juniorbarchini-oss/vidfetch"
 LATEST = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
-EVERY = 12 * 3600  # segundos
+EVERY = 12 * 3600  # seconds
 
 
 def _parts(version):
@@ -58,11 +58,11 @@ class VersionCheck:
                 self._error = None
             except urllib.error.HTTPError as exc:
                 self._error = (
-                    "GitHub está ocupado. Prueba en unos minutos." if exc.code in (403, 429)
-                    else f"GitHub respondió con un error ({exc.code})."
+                    "GitHub is busy. Try again in a few minutes." if exc.code in (403, 429)
+                    else f"GitHub answered with an error ({exc.code})."
                 )
             except (OSError, ValueError, KeyError, TypeError):
-                self._error = "GitHub no responde. Revisa la conexión a internet del servidor."
+                self._error = "GitHub is not responding. Check the internet connection of the server."
 
     def state(self) -> dict:
         available = later(self._latest, self.current)
