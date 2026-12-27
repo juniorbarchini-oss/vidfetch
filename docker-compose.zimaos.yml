@@ -1,0 +1,13 @@
+services:
+  vidfetch-web:
+    image: ghcr.io/juniorbarchini-oss/vidfetch:latest
+    container_name: vidfetch-web
+    ports:
+      - "8080:8080"
+    environment:
+      - VIDFETCH_DOWNLOAD_DIR=/downloads
+      - YTDLP_COOKIES_FILE=/config/youtube_cookies.txt
+    volumes:
+      - /DATA/AppData/vidfetch/config:/config
+      - /DATA/Media/VidFetch:/downloads
+    restart: unless-stopped

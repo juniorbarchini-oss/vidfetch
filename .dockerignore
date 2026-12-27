@@ -1,0 +1,11 @@
+.git
+.github
+.superpowers
+.venv
+**/__pycache__
+config
+data
+downloads
+docs
+tests
+legacy_reference

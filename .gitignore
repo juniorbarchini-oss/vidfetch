@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+data/
+*.tar.gz
+config/
+downloads/
+.env
+.pytest_cache/

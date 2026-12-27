@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ app_name }}</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <div class="page">
+    <header class="hero">
+      <h1 class="hero-title">VidFetch Web</h1>
+      <p class="hero-subtitle">Descargas remotas en el servidor</p>
+    </header>
+
+    <main class="grid">
+      <section class="card">
+        <h2>1. Enlace del Video</h2>
+        <input id="url-input" type="text" placeholder="Pega aquí el enlace del video...">
+        <div class="row">
+          <button id="scan-btn" type="button">Analizar</button>
+          <button id="paste-btn" type="button" class="secondary">Pegar</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Título Detectado</h2>
+        <p id="title-box">Sin analizar</p>
+      </section>
+
+      <section class="card">
+        <h2>2. Resolución</h2>
+        <select id="resolution-select">
+          <option value="best">Máxima disponible</option>
+        </select>
+      </section>
+
+      <section class="card">
+        <h2>3. Modo</h2>
+        <select id="mode-select">
+          <option value="single">Video único</option>
+          <option value="playlist">Playlist completa</option>
+        </select>
+      </section>
+
+      <section class="card full">
+        <h2>Destino de descarga</h2>
+        <input id="destination-input" type="text" value="{{ fixed_destination }}" readonly>
+        <p class="hint">
+          Las descargas se guardan automáticamente en el servidor.
+        </p>
+      </section>
+
+      <section class="card">
+        <h2>Acciones</h2>
+        <div class="row">
+          <button id="download-btn" type="button">Descargar</button>
+          <button id="cancel-btn" type="button" class="secondary">Cancelar</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Estado</h2>
+        <div class="status-box">
+          <p><strong>Estado:</strong> <span id="status-box">Listo</span></p>
+          <p><strong>Progreso:</strong> <span id="progress-box">0%</span></p>
+          <p><strong>Velocidad:</strong> <span id="speed-box">-</span></p>
+          <p><strong>Tamaño:</strong> <span id="size-box">-</span></p>
+          <p><strong>Cola:</strong> <span id="queue-box">-</span></p>
+        </div>
+      </section>
+
+      <section class="card full">
+        <h2>Registro</h2>
+        <pre id="log-box">VidFetch Web iniciado.</pre>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
