@@ -1,104 +1,97 @@
 import json
-import socket
 import threading
-import time
 
-import httpx
 import pytest
-import uvicorn
-from fastapi.testclient import TestClient
 
-from app.main import VERSION, app
-from app.services import yt_service
-from app.services.yt_service import scan_url
+from app.services import scan
 
-VIDEO = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
-VIDEO_JSON = json.dumps({
-    "title": "A video",
-    "formats": [
-        {"height": 1080, "vcodec": "avc1.64", "ext": "mp4"},
-        {"height": 720, "vcodec": "avc1.4d", "ext": "mp4"},
-        {"height": 2160, "vcodec": "vp9", "ext": "webm"},
-        {"height": 1440, "vcodec": "av01.0", "ext": "mp4"},
-        {"height": None, "vcodec": "none", "ext": "m4a"},
-    ],
-})
-PLAYLIST_JSON = json.dumps({
-    "_type": "playlist", "title": "A list",
-    "entries": [{"id": "a"}, {"id": "b"}, {"id": "c"}],
-})
+A, B, C = "aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"
+LIST = "https://www.youtube.com/playlist?list=PL1"
+JSON = json.dumps({"_type": "playlist", "title": "A list", "entries": [
+    {"id": A, "title": "One", "channel": "Channel"}, {"id": B, "title": "[Private video]"},
+    {"id": C, "title": "Three", "uploader": "Other"}, {"id": A, "title": "One"}, {"id": "UCchannel", "title": "x"},
+]})
 
 
-def test_video(fake_ytdlp):
-    args = fake_ytdlp(f"echo '{VIDEO_JSON}'")
-    result = scan_url(VIDEO)
+@pytest.fixture(autouse=True)
+def forget():
+    scan._cache.clear()
+
+
+def test_list_without_private_or_repeated(fake_ytdlp):
+    args = fake_ytdlp(f"echo '{JSON}'")
+    found = scan.scan_playlist(LIST)
     sent = args.read_text().splitlines()
-    assert sent[-2:] == ["--", VIDEO]
-    assert "--no-playlist" in sent
-    assert result["title"] == "A video"
-    assert result["is_playlist"] is False
-    assert result["resolutions"] == ["best", "1080", "720"]
+    assert sent[-2:] == ["--", LIST] and "--flat-playlist" in sent and "--yes-playlist" in sent
+    assert found["title"] == "A list"
+    assert found["entries"] == [
+        {"id": A, "title": "One", "channel": "Channel"}, {"id": C, "title": "Three", "channel": "Other"},
+    ]
 
 
-def test_video_in_playlist(fake_ytdlp):
-    args = fake_ytdlp(f"echo '{VIDEO_JSON}'")
-    result = scan_url(VIDEO + "&list=PL1")
-    assert "--no-playlist" in args.read_text().splitlines()
-    assert result["is_playlist"] is False
+def test_does_not_scan_twice(fake_ytdlp):
+    fake_ytdlp(f"echo '{JSON}'")
+    first = scan.scan_playlist(LIST)
+    fake_ytdlp("exit 1")
+    assert scan.scan_playlist(LIST) == first
 
 
-def test_playlist(fake_ytdlp):
-    args = fake_ytdlp(f"echo '{PLAYLIST_JSON}'")
-    result = scan_url("https://www.youtube.com/playlist?list=PL1")
-    assert "--flat-playlist" in args.read_text().splitlines()
-    assert result["is_playlist"] is True
-    assert result["playlist_count"] == 3
-    assert result["resolutions"] == ["best", "1080", "720", "480"]
+@pytest.mark.parametrize("url,sent", [
+    ("https://www.youtube.com/@channel", "https://www.youtube.com/@channel/videos"),
+    ("https://www.youtube.com/channel/UC1/", "https://www.youtube.com/channel/UC1/videos"),
+    ("https://www.youtube.com/@channel/shorts", "https://www.youtube.com/@channel/shorts"),
+])
+def test_channel(fake_ytdlp, url, sent):
+    args = fake_ytdlp(f"echo '{JSON}'")
+    scan.scan_playlist(url)
+    assert args.read_text().splitlines()[-1] == sent
+
+
+def test_live_page_of_a_channel_is_a_single_video(fake_ytdlp):
+    fake_ytdlp("echo '" + json.dumps({"id": A, "title": "Live", "channel": "Channel"}) + "'")
+    assert len(scan.scan_playlist("https://www.youtube.com/@channel/live")["entries"]) == 1
 
 
 def test_timeout(fake_ytdlp, monkeypatch):
     fake_ytdlp("exec sleep 5")
-    monkeypatch.setattr(yt_service, "SCAN_TIMEOUT", 0.2)
-    with pytest.raises(RuntimeError, match="took too long"):
-        scan_url(VIDEO)
+    monkeypatch.setattr(scan, "SCAN_TIMEOUT", 0.2)
+    with pytest.raises(scan.ScanError, match="took too long"):
+        scan.scan_playlist(LIST)
 
 
-def test_does_not_block(fake_ytdlp):
-    fake_ytdlp(f"sleep 1; echo '{VIDEO_JSON}'")
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    base = f"http://127.0.0.1:{sock.getsockname()[1]}"
-    server = uvicorn.Server(uvicorn.Config(app, log_level="error", lifespan="off"))
-    server_thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]})
-    server_thread.start()
-    try:
-        deadline = time.monotonic() + 5
-        while not server.started:
-            assert time.monotonic() < deadline, "the server did not start"
-            time.sleep(0.02)
-        with httpx.Client(trust_env=False, timeout=5) as client:
-            scan = threading.Thread(
-                target=httpx.post, args=(f"{base}/api/scan",),
-                kwargs={"json": {"url": VIDEO}, "trust_env": False},
-            )
-            scan.start()
-            time.sleep(0.3)
-            start = time.monotonic()
-            assert client.get(f"{base}/api/health").status_code == 200
-            elapsed = time.monotonic() - start
-            assert scan.is_alive(), "the scan ended before measuring"
-            scan.join()
-        assert elapsed < 0.5
-    finally:
-        server.should_exit = True
-        server_thread.join()
+def test_error_is_explained(fake_ytdlp):
+    fake_ytdlp("echo 'ERROR: [youtube:tab] PL1: YouTube said: The playlist does not exist.' >&2; exit 1")
+    with pytest.raises(scan.ScanError, match="does not exist"):
+        scan.scan_playlist(LIST)
 
 
-def test_invalid_link():
-    response = TestClient(app).post("/api/scan", json={"url": "https://vimeo.com/1"})
-    assert response.status_code == 400
-    assert "YouTube" in response.json()["detail"]
+def test_error_keeps_the_technical_detail(fake_ytdlp):
+    fake_ytdlp("echo 'ERROR: something odd' >&2; exit 1")
+    with pytest.raises(scan.ScanError, match="read that link") as error:
+        scan.scan_playlist(LIST)
+    assert "ERROR: something odd" in error.value.detail
 
 
-def test_health_reports_the_version():
-    assert TestClient(app).get("/api/health").json() == {"status": "ok", "version": VERSION}
+def test_says_when_the_list_is_cut(fake_ytdlp, monkeypatch):
+    fake_ytdlp(f"echo '{JSON}'")
+    assert scan.scan_playlist(LIST)["cut"] is False
+    scan._cache.clear()
+    monkeypatch.setattr(scan, "MOST", 5)
+    assert scan.scan_playlist(LIST)["cut"] is True
+
+
+def test_stop_ends_a_running_scan(fake_ytdlp, wait_until):
+    fake_ytdlp("exec sleep 30")
+    failed = []
+
+    def run():
+        try:
+            scan.scan_playlist(LIST)
+        except scan.ScanError as exc:
+            failed.append(exc)
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    wait_until(lambda: scan._running)
+    scan.stop()
+    thread.join(3)
+    assert failed and not scan._running

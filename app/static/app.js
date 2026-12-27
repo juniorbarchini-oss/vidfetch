@@ -1,300 +1,321 @@
-console.log("VidFetch app.js loaded");
+const $ = (id) => document.getElementById(id);
+const url = $("url");
+const quality = $("quality");
+const notice = $("notice");
 
-window.addEventListener("DOMContentLoaded", () => {
-  const urlInput = document.getElementById("url-input");
-  const scanBtn = document.getElementById("scan-btn");
-  const pasteBtn = document.getElementById("paste-btn");
-  const downloadBtn = document.getElementById("download-btn");
-  const cancelBtn = document.getElementById("cancel-btn");
+// --- server ---
 
-  const titleBox = document.getElementById("title-box");
-  const resolutionSelect = document.getElementById("resolution-select");
-  const modeSelect = document.getElementById("mode-select");
-  const destinationInput = document.getElementById("destination-input");
-
-  const statusBox = document.getElementById("status-box");
-  const progressBox = document.getElementById("progress-box");
-  const speedBox = document.getElementById("speed-box");
-  const sizeBox = document.getElementById("size-box");
-  const queueBox = document.getElementById("queue-box");
-  const logBox = document.getElementById("log-box");
-
-  let lastLogText = "";
-  let statusInterval = null;
-
-  function appendLog(message) {
-    const now = new Date().toLocaleTimeString();
-    logBox.textContent += "\n[" + now + "] " + message;
-    logBox.scrollTop = logBox.scrollHeight;
+async function ask(path, body) {
+  const options = body === undefined ? {} : {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-VidFetch": "1" },
+    body: JSON.stringify(body),
+  };
+  let res;
+  try {
+    res = await fetch(path, options);
+  } catch {
+    throw new Error("The server is not responding. Try again.");
   }
+  if (res.status === 401) {
+    location.assign("/login");
+    throw new Error("Log in with your password");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(typeof data.detail === "string" ? data.detail : "Something went wrong on the server.");
+  }
+  return data;
+}
 
-  function setResolutions(resolutions) {
-    resolutionSelect.innerHTML = "";
+// --- pieces ---
 
-    const items = resolutions || ["best"];
-    items.forEach((item) => {
-      const option = document.createElement("option");
-      option.value = item;
-      option.textContent = item === "best" ? "Best available" : item + "p";
-      resolutionSelect.appendChild(option);
+function make(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+const button = (text, onclick, className = "secondary") => make("button", { type: "button", textContent: text, onclick, className });
+
+function say(text, { bad = false, good = false, busy = false, buttons = [] } = {}) {
+  notice.replaceChildren();
+  notice.hidden = !text;
+  notice.classList.toggle("bad", bad);
+  notice.classList.toggle("good", good);
+  notice.classList.toggle("busy", busy);
+  if (text) notice.append(make("p", { textContent: text }), ...buttons);
+}
+
+const videos = (n) => (n === 1 ? "1 video" : n + " videos");
+
+// --- add ---
+
+const CUT = " The list is very long, so only its first videos are counted.";
+
+let sending = false;
+
+async function add(extra = {}) {
+  // A shared link may come with text around it.
+  const link = (url.value.match(/https?:\/\/\S+/) || [url.value.trim()])[0];
+  if (!link) {
+    say("Paste a link first.", { bad: true });
+    url.focus();
+    return;
+  }
+  if (sending) return;
+  sending = true;
+  $("send").disabled = true;
+  const body = { url: link, quality: quality.value, ...extra };
+  say(body.scope === "playlist" || /[?&]list=|\/@|\/channel\//.test(link) 
+    ? "Asking YouTube which videos there are. This can take a while..." : "Adding...", { busy: true });
+  try {
+    answer(await ask("/api/add", body), extra);
+  } catch (error) {
+    say(error.message, { bad: true });
+  } finally {
+    sending = false;
+    $("send").disabled = false;
+  }
+}
+
+function answer(data, extra) {
+  const no = button("No", () => say(""), "quiet");
+  if (data.ask === "scope") {
+    say("This video is inside a playlist. What do you want to download?", {
+      buttons: [
+        button("Only this video", () => add({ scope: "video" }), ""),
+        button("The whole playlist", () => add({ scope: "playlist" })),
+      ],
     });
+  } else if (data.ask === "confirm" && data.new === 0) {
+    say(`"${data.title}": you already have or have queued all its videos (${data.count}).` + (data.cut ? CUT : ""));
+  } else if (data.ask === "confirm") {
+    const some = data.new < data.count ? `, ${data.new} of them new` : "";
+    say(`"${data.title}" has ${videos(data.count)}${some}.` + (data.cut ? CUT : ""), {
+      buttons: [button("Download " + videos(data.new), () => add({ ...extra, confirmed: true }), ""), no],
+    });
+  } else if (data.ask === "again") {
+    say("You already have this video.", {
+      buttons: [button("Download again", () => add({ ...extra, again: true })), no],
+    });
+  } else {
+    const skipped = data.skipped ? ` Skipped ${data.skipped} that you already had.` : "";
+    say((data.added === 1 ? "Added to the queue." : videos(data.added) + " added to the queue.") + skipped, { good: true });
+    url.value = "";
+    url.focus({ preventScroll: true });
+    refresh();
   }
+}
 
-  function startStatusPolling() {
-    if (statusInterval) return;
-    statusInterval = setInterval(refreshStatus, 1500);
-  }
+$("add").addEventListener("submit", (event) => {
+  event.preventDefault();
+  add();
+});
+url.addEventListener("input", () => say(""));
 
-  function stopStatusPolling() {
-    if (statusInterval) {
-      clearInterval(statusInterval);
-      statusInterval = null;
-    }
-  }
+quality.value = localStorage.getItem("quality") || "1080";
+if (!quality.value) quality.value = "1080";
+quality.addEventListener("change", () => localStorage.setItem("quality", quality.value));
 
-  function updateLogContent(text) {
-    const wasNearBottom =
-      logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 40;
+function fill(text) {
+  url.value = text.trim();
+  say("");
+  $("send").focus();
+}
 
-    logBox.textContent = text;
-
-    if (wasNearBottom) {
-      logBox.scrollTop = logBox.scrollHeight;
-    }
-  }
-
-  // A new link does not inherit "Full playlist" from the previous one.
-  function resetMode() {
-    modeSelect.value = "single";
-  }
-
-  async function pasteClipboard() {
-    appendLog("Paste clicked.");
+// Browsers only allow reading the clipboard over HTTPS or on localhost.
+if (navigator.clipboard?.readText) {
+  $("paste").hidden = false;
+  $("paste").addEventListener("click", async () => {
     try {
-      const text = await navigator.clipboard.readText();
-      if (text) {
-        urlInput.value = text;
-        resetMode();
-        appendLog("Link pasted from the clipboard.");
-      } else {
-        appendLog("The clipboard is empty.");
-      }
-    } catch (err) {
-      appendLog("Could not read the clipboard.");
-      console.error(err);
+      fill(await navigator.clipboard.readText());
+    } catch {
+      say("The browser did not allow reading the clipboard. Paste the link by hand.", { bad: true });
     }
+  });
+}
+
+document.addEventListener("dragover", (event) => event.preventDefault());
+document.addEventListener("drop", (event) => {
+  event.preventDefault();
+  const text = event.dataTransfer.getData("text/uri-list") || event.dataTransfer.getData("text/plain");
+  if (text) fill(text.split("\n")[0]);
+});
+
+// Arrival from the bookmark or the shortcut. Removed from the address so that reloading does not repeat it.
+const shared = new URLSearchParams(location.search).get("url");
+if (shared) {
+  history.replaceState(null, "", "/");
+  fill(shared);
+} else if (matchMedia("(hover: hover)").matches) {
+  url.focus();
+}
+
+const here = location.origin + "/?url=";
+$("bookmarklet").href = `javascript:void(open(${JSON.stringify(here)}+encodeURIComponent(location.href)))`;
+$("bookmarklet").addEventListener("click", (event) => {
+  event.preventDefault();
+  say("That button does not work here: drag it to the bookmarks bar.");
+});
+$("shortcut-url").textContent = here;
+
+// --- queue ---
+
+const speed = (bytes) => (bytes ? (bytes / 1e6).toFixed(1) + " MB/s" : "");
+const qualityName = (name) => (name === "max" ? "Best" : name + "p");
+
+async function order(path) {
+  try {
+    await ask(path, {});
+  } catch (error) {
+    say(error.message, { bad: true });
   }
+  refresh();
+}
 
-  async function scanVideo() {
-    appendLog("Analyze clicked.");
+function card(job, status, ...extra) {
+  const title = job.title || "Video " + job.video_id;
+  const image = make("img", {
+    src: `https://i.ytimg.com/vi/${job.video_id}/mqdefault.jpg`, alt: "", loading: "lazy", referrerPolicy: "no-referrer",
+  });
+  image.addEventListener("error", () => { image.style.visibility = "hidden"; });
+  const about = [job.channel, qualityName(job.quality)].filter(Boolean).join(" · ");
+  return make("li", {},
+    image,
+    make("div", { className: "info" },
+      make("p", { className: "title", textContent: title, title }),
+      make("p", { className: "about", textContent: about }),
+      ...status),
+    ...extra);
+}
 
-    const url = (urlInput.value || "").trim();
-    if (!url) {
-      appendLog("The link is missing.");
-      statusBox.textContent = "Link missing";
-      return;
-    }
+function cancelButton(job) {
+  const node = button("✕", () => order(`/api/jobs/${job.id}/cancel`), "icon");
+  node.setAttribute("aria-label", "Cancel " + (job.title || job.video_id));
+  node.title = "Cancel";
+  return node;
+}
 
-    statusBox.textContent = "Analyzing...";
-    titleBox.textContent = "Analyzing...";
-    queueBox.textContent = "-";
-    appendLog("Analyzing link: " + url);
+// Each list is redrawn only when it changed, so as not to lose the focus or the open details.
+const drawn = {};
+function draw(id, data, cards, empty) {
+  const now = JSON.stringify(data);
+  if (drawn[id] === now) return;
+  drawn[id] = now;
+  const nodes = cards();
+  $(id).replaceChildren(...(nodes.length ? nodes : [make("li", { className: "empty", textContent: empty })]));
+}
 
-    try {
-      const res = await fetch("/api/scan", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({ url: url })
-      });
+let bar, barText;
+function drawActive(job) {
+  const { percent, speed: rate, ...fixed } = job || {};
+  draw("active", job ? fixed : null, () => {
+    if (!job) return [];
+    bar = make("progress", { max: 100 });
+    bar.setAttribute("aria-label", "Progress");
+    barText = make("p", { className: "about" });
+    return [card(job, [bar, barText], ...(job.cancelling ? [] : [cancelButton(job)]))];
+  }, "Nothing right now.");
+  if (!job) return;
+  bar.value = percent;
+  barText.textContent = job.cancelling ? "Cancelling..."
+    : percent >= 99 ? "Finishing..." : [percent + "%", speed(rate)].filter(Boolean).join(" · ");
+}
 
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.detail || "Unknown error");
-      }
-
-      titleBox.textContent = data.title || "Untitled";
-      setResolutions(data.resolutions || ["best"]);
-
-      if (data.is_playlist) {
-        queueBox.textContent = String(data.playlist_count || 0) + " items";
-        modeSelect.value = "playlist";
-        appendLog("Playlist detected: " + data.title);
-      } else {
-        queueBox.textContent = "-";
-        modeSelect.value = "single";
-        appendLog("Video detected: " + data.title);
-      }
-
-      appendLog("Resolutions: " + (data.resolutions || []).join(", "));
-      statusBox.textContent = "Analysis completed";
-    } catch (err) {
-      statusBox.textContent = "Error";
-      titleBox.textContent = "Analysis failed";
-      appendLog("ERROR: " + err.message);
-      console.error(err);
-    }
+function recentCard(job) {
+  if (job.status === "done") return card(job, [make("p", { className: "good", textContent: "✓ Done" })]);
+  const failed = job.status === "error";
+  const status = [make("p", { className: failed ? "bad" : "about", textContent: failed ? "✗ " + job.error : "Cancelled" })];
+  if (failed && job.detail) {
+    status.push(make("details", {}, make("summary", { textContent: "Details" }), make("pre", { textContent: job.detail })));
   }
+  return card(job, status, button("Retry", () => order(`/api/jobs/${job.id}/retry`)));
+}
 
-  async function startDownload() {
-    const url = (urlInput.value || "").trim();
-    const resolution = resolutionSelect.value || "best";
-    const mode = modeSelect.value || "single";
+function show(data) {
+  drawActive(data.active);
+  const total = data.queued_total;
+  $("queue-title").textContent = total ? `Queue (${total})` : "Queue";
+  $("cancel-all").hidden = total === 0;
+  draw("queue", [data.queued, total], () => {
+    const cards = data.queued.map((job) => card(job, [], cancelButton(job)));
+    const more = total - data.queued.length;
+    if (more > 0) cards.push(make("li", { className: "empty", textContent: `And ${more} more.` }));
+    return cards;
+  }, "The queue is empty.");
+  draw("recent", data.recent, () => data.recent.map(recentCard), "Your downloads will appear here.");
+  document.title = data.active ? `${data.active.percent}% · VidFetch` : "VidFetch";
+}
 
-    if (!url) {
-      appendLog("There is no link to download.");
-      statusBox.textContent = "Link missing";
-      return;
-    }
+$("cancel-all").addEventListener("click", () => {
+  if (confirm("Cancel the current download and everything in the queue?")) order("/api/jobs/cancel-all");
+});
 
-    appendLog("Requesting download at resolution: " + resolution);
-    appendLog("Download mode: " + mode);
-    appendLog("Folder on the server: " + destinationInput.value);
-    statusBox.textContent = "Starting download...";
+async function drawLog() {
+  if (!$("log-panel").open) return;
+  const log = $("log");
+  const text = (await ask("/api/log")).lines.join("\n") || "No activity since it started.";
+  if (text === log.textContent) return;
+  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  log.textContent = text;
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+$("log-panel").addEventListener("toggle", () => drawLog().catch(() => {}));
 
-    try {
-      const res = await fetch("/api/download", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          url: url,
-          resolution: resolution,
-          mode: mode
-        })
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.detail || "Could not start the download");
-      }
-
-      appendLog(data.message || "Download started");
-      startStatusPolling();
-    } catch (err) {
-      statusBox.textContent = "Error";
-      appendLog("ERROR: " + err.message);
-      console.error(err);
-    }
+let timer;
+let offline = false;
+async function refresh() {
+  clearTimeout(timer);
+  let wait = 5000;
+  try {
+    const data = await ask("/api/jobs");
+    show(data);
+    await drawLog();
+    if (data.active || data.queued_total) wait = 1500;
+    if (offline) say("");
+    offline = false;
+  } catch (error) {
+    // For example, while the container is being updated.
+    if (!offline) say(error.message, { bad: true });
+    offline = true;
   }
+  clearTimeout(timer);
+  if (!document.hidden) timer = setTimeout(refresh, wait);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+refresh();
 
-  async function cancelDownload() {
-    appendLog("Requesting cancellation...");
+// --- version and session ---
 
-    try {
-      const res = await fetch("/api/cancel", {
-        method: "POST"
-      });
+function showVersion(data) {
+  const news = data.available
+    ? `A new version is available: ${data.latest}. Update the container to install it.`
+    : data.checked_at ? "You have the latest version." : "Not checked yet.";
+  const when = data.checked_at ? ` Checked: ${new Date(data.checked_at).toLocaleString()}.` : "";
+  $("version-box").textContent = (data.error ? data.error + " " : "") + news + when;
+  $("version-link").hidden = !data.available;
+  if (data.available) $("version-link").href = data.url;
+}
 
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.detail || "Could not cancel");
-      }
-
-      if (data.cancelled) {
-        appendLog("Cancellation sent.");
-      } else {
-        appendLog("There was no active download to cancel.");
-      }
-    } catch (err) {
-      appendLog("ERROR while cancelling: " + err.message);
-      console.error(err);
-    }
+async function loadVersion(manual) {
+  if (manual) {
+    $("version-btn").disabled = true;
+    $("version-box").textContent = "Checking...";
   }
-
-  async function refreshStatus() {
-    try {
-      const res = await fetch("/api/status");
-      const data = await res.json();
-
-      statusBox.textContent = data.status || "-";
-      progressBox.textContent = String(Math.round(data.progress || 0)) + "%";
-      speedBox.textContent = data.speed || "-";
-      sizeBox.textContent = data.size || "-";
-      queueBox.textContent = data.queue || "-";
-
-      if (data.destination && destinationInput.value !== data.destination) {
-        destinationInput.value = data.destination;
-      }
-
-      if (data.title) {
-        titleBox.textContent = data.title;
-      }
-
-      // The server keeps only the last lines: their number stops changing, their text does not.
-      const logText = (data.logs || []).join("\n");
-      if (logText !== lastLogText) {
-        updateLogContent(logText);
-        lastLogText = logText;
-      }
-
-      if (data.running) {
-        startStatusPolling();
-      }
-
-      if (!data.running && ["completed", "error", "idle", "cancelled"].includes(data.status)) {
-        stopStatusPolling();
-      }
-    } catch (err) {
-      console.error("Status refresh failed:", err);
-    }
+  try {
+    showVersion(await (manual ? ask("/api/version/check", {}) : ask("/api/version")));
+  } catch (error) {
+    if (manual) $("version-box").textContent = error.message;
+  } finally {
+    $("version-btn").disabled = false;
   }
+}
+$("version-btn").addEventListener("click", () => loadVersion(true));
+loadVersion(false);
+setInterval(() => loadVersion(false), 10 * 60 * 1000);
 
-  if (pasteBtn) {
-    // Browsers only allow reading the clipboard over HTTPS or on localhost.
-    if (navigator.clipboard?.readText) {
-      pasteBtn.addEventListener("click", pasteClipboard);
-    } else {
-      pasteBtn.hidden = true;
-    }
-  }
-  urlInput.addEventListener("input", resetMode);
-  if (scanBtn) scanBtn.addEventListener("click", scanVideo);
-  if (downloadBtn) downloadBtn.addEventListener("click", startDownload);
-  if (cancelBtn) cancelBtn.addEventListener("click", cancelDownload);
-
-  const versionBox = document.getElementById("version-box");
-  const versionLink = document.getElementById("version-link");
-  const versionBtn = document.getElementById("version-btn");
-
-  function showVersion(data) {
-    const when = data.checked_at
-      ? " Checked: " + new Date(data.checked_at).toLocaleString() + "."
-      : "";
-    const news = data.available
-      ? "A new version is available: " + data.latest + ". Update the container to install it."
-      : data.checked_at ? "You have the latest version." : "Not checked yet.";
-    versionBox.textContent = (data.error ? data.error + " " : "") + news + when;
-    versionLink.hidden = !data.available;
-    if (data.available) versionLink.href = data.url;
-  }
-
-  async function loadVersion(manual) {
-    versionBtn.disabled = manual;
-    if (manual) versionBox.textContent = "Checking...";
-    try {
-      const res = manual
-        ? await fetch("/api/version/check", { method: "POST" })
-        : await fetch("/api/version");
-      if (!res.ok) throw new Error(res.status);
-      showVersion(await res.json());
-    } catch (err) {
-      versionBox.textContent = "Could not check. Try again.";
-      console.error(err);
-    } finally {
-      versionBtn.disabled = false;
-    }
-  }
-
-  versionBtn.addEventListener("click", () => loadVersion(true));
-  loadVersion(false);
-  setInterval(() => loadVersion(false), 10 * 60 * 1000);
-
-  appendLog("Page ready.");
-  refreshStatus();
+$("logout")?.addEventListener("click", async () => {
+  await ask("/logout", {}).catch(() => {});
+  location.assign("/login");
 });

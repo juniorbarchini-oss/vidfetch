@@ -4,7 +4,6 @@ import urllib.error
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
 from app import main
 from app.services import version
@@ -79,13 +78,6 @@ def test_busy_github_is_explained(monkeypatch):
     check = VersionCheck("1.0.0")
     check.check()
     assert "busy" in check.state()["error"]
-
-
-def test_check_button(monkeypatch):
-    monkeypatch.setattr(main, "updates", VersionCheck("1.0.0", ask=lambda: {"tag_name": "v1.1.0"}))
-    client = TestClient(main.app)
-    assert client.get("/api/version").json()["latest"] is None
-    assert client.post("/api/version/check").json()["latest"] == "1.1.0"
 
 
 def test_everything_has_the_same_version():

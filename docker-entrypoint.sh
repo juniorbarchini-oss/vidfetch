@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts as root to update yt-dlp, then runs the web as PUID:PGID so that the downloads belong to that user.
+# Starts as root to prepare the folders, then runs yt-dlp and the web as PUID:PGID so that the downloads belong to that user.
 # If the container already starts without root, the user is left as it is.
 set -u
 
@@ -8,6 +8,7 @@ PGID=${PGID:-1000}
 DOWNLOADS=${VIDFETCH_DOWNLOAD_DIR:-/downloads}
 CONFIG=${VIDFETCH_CONFIG_DIR:-/config}
 COOKIES=${YTDLP_COOKIES_FILE:-/config/youtube_cookies.txt}
+DB=${VIDFETCH_DB:-/config/vidfetch.db}
 
 for id in "$PUID" "$PGID"; do
     case $id in
@@ -44,23 +45,21 @@ make_writable() {
     fi
 }
 
-# YouTube changes often, so an update is tried first; without internet the web starts anyway.
-if $root; then
-    # With the home of root, so that nothing here is left with an owner the web cannot replace.
-    HOME=/root XDG_CACHE_HOME=/root/.cache timeout 60 yt-dlp -U
-    updated=$?
-    mkdir -p "$DOWNLOADS" "$CONFIG"
-else
-    timeout 60 yt-dlp -U
-    updated=$?
-fi
-[ "$updated" = 0 ] || echo "WARNING: yt-dlp could not be updated; the installed version is used."
-
+if $root; then mkdir -p "$DOWNLOADS" "$CONFIG"; fi
 make_writable "$DOWNLOADS" "downloads will fail"
-make_writable "$CONFIG" "VidFetch cannot save anything there"
+make_writable "$DOWNLOADS/.vidfetch-tmp" "downloads will fail"
+make_writable "$CONFIG" "the queue cannot be saved"
+make_writable "$DB" "the queue cannot be saved"
 make_writable "$COOKIES" "yt-dlp cannot renew the cookies"
+if $root; then chown "$PUID" /opt/yt-dlp /opt/yt-dlp/yt-dlp 2>/dev/null; fi
 
+# YouTube changes often, so an update is tried first; without internet the web starts anyway.
+as_user timeout 60 yt-dlp -U || echo "WARNING: yt-dlp could not be updated; the installed version is used."
+
+# The page asks for the progress all the time, so logging each request would fill the log.
+# With exec, uvicorn gets the signals. The limit is for requests that do not end: Docker waits 10 s.
+set -- uvicorn app.main:app --host 0.0.0.0 --port 8080 --timeout-graceful-shutdown 2 --no-access-log
 if $root; then
-    exec setpriv --reuid "$PUID" --regid "$PGID" --clear-groups uvicorn app.main:app --host 0.0.0.0 --port 8080
+    exec setpriv --reuid "$PUID" --regid "$PGID" --clear-groups "$@"
 fi
-exec uvicorn app.main:app --host 0.0.0.0 --port 8080
+exec "$@"

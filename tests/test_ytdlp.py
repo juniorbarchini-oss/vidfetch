@@ -1,6 +1,6 @@
 import pytest
 
-from app.services.ytdlp import link_kind, normalize_url
+from app.services.ytdlp import download_cmd, link_kind, normalize_url, video_id
 
 ID = "dQw4w9WgXcQ"
 
@@ -11,26 +11,51 @@ ID = "dQw4w9WgXcQ"
     (f"https://youtu.be/{ID}?si=x", "video"),
     (f"https://m.youtube.com/shorts/{ID}", "video"),
     (f"https://www.youtube.com/live/{ID}", "video"),
+    (f"https://www.youtube.com/v/{ID}", "video"),
     (f"https://music.youtube.com/watch?v={ID}&list=PL1", "video_in_playlist"),
     (f"https://youtu.be/{ID}?list=PL1", "video_in_playlist"),
-    ("https://www.youtube.com/playlist?list=PL1", "collection"),
-    ("https://www.youtube.com/@channel/videos", "collection"),
 ])
-def test_link_kind(raw, kind):
+def test_video_links(raw, kind):
     url = normalize_url(raw)
-    assert url.startswith("https://") and link_kind(url) == kind
+    assert url.startswith("https://") and link_kind(url) == kind and video_id(url) == ID
+
+
+@pytest.mark.parametrize("raw", [
+    "https://www.youtube.com/playlist?list=PL1", "https://www.youtube.com/@channel/videos",
+])
+def test_list_links(raw):
+    assert link_kind(raw) == "collection" and video_id(raw) is None
 
 
 @pytest.mark.parametrize("raw", [
     "", "--exec=rm", "file:///etc/passwd", "https://vimeo.com/1",
     "https://youtube.com.evil.example/watch?v=1", "https://evil.example/?u=youtube.com",
-    "https://[youtube.com/watch?v=1",
+    "https://[youtube.com/watch?v=1", "https://www.youtube.com/watch?v=short", "https://youtu.be/short",
+    "https://www.youtube.com/", "https://www.youtube.com/feed/history",
 ])
 def test_rejects(raw):
     with pytest.raises(ValueError):
         normalize_url(raw)
 
 
-def test_a_broken_link_is_explained():
-    with pytest.raises(ValueError, match="link is not valid"):
-        normalize_url("https://[youtube.com/watch?v=1")
+def test_command(tmp_path):
+    cmd = download_cmd(7, ID, "720", tmp_path)
+    assert cmd[-2:] == ["--", f"https://www.youtube.com/watch?v={ID}"]
+    assert cmd[cmd.index("-S") + 1] == "res:720"
+    assert cmd[cmd.index("-f") + 1].startswith("bv*[vcodec^=avc1]+ba[acodec^=mp4a]/")
+    assert cmd[cmd.index("--merge-output-format") + 1] == "mp4"
+    assert f"home:{tmp_path}" in cmd and f"temp:{tmp_path}/.vidfetch-tmp/7" in cmd
+    assert cmd[cmd.index("-o") + 1] == "%(title).150B [%(id)s].%(ext)s"
+    assert "--no-playlist" in cmd and "--force-overwrites" not in cmd
+
+
+def test_best_quality(tmp_path):
+    cmd = download_cmd(7, ID, "max", tmp_path)
+    assert cmd[cmd.index("-f") + 1] == "bv*+ba/b" and "-S" not in cmd
+    assert cmd[cmd.index("--merge-output-format") + 1] == "mkv"
+
+
+def test_downloading_again_does_not_touch_the_existing_file(tmp_path):
+    cmd = download_cmd(7, ID, "1080", tmp_path, again=True)
+    assert f"home:{tmp_path}/.vidfetch-tmp/7/new" in cmd and f"home:{tmp_path}" not in cmd
+    assert "--force-overwrites" not in cmd

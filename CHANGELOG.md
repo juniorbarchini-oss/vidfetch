@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.0 — 2026-12-28
+
+- Download queue: add several links in a row. It survives restarts and updates, and resumes what was unfinished.
+- New screen for computers, tablets and phones.
+- The progress is a single bar that moves in place, instead of a log that grows without end.
+- No separate "Analyze" step: the page says clearly when it is asking YouTube, when a video was added, and what went wrong.
+- A playlist shows how many videos it has and asks before downloading. For a video inside a playlist, it asks which one you want.
+- Tells you if you already have a video, and playlists skip the ones you have. Downloading again keeps your copy until the new one is ready; if the name or the format changes, both files stay.
+- Qualities 1080p, 720p, 480p and best, up to 4K.
+- Optional password with `VIDFETCH_PASSWORD`.
+- A bookmark for computers and a shortcut for iPad and iPhone.
+- The usual errors are explained in plain words, and you can retry.
+- `yt-dlp` is also updated once a day, when nothing is downloading, and it no longer runs as root at any time.
+
 ## 1.2.0 — 2026-12-27
 
 - Downloaded files no longer belong to root. The app runs as the user in `PUID` and `PGID`, 1000 and 1000 by default. If that user cannot write to the downloads folder, its owner is changed; what is already inside is left as it is.

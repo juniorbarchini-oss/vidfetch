@@ -1,6 +1,6 @@
 services:
   vidfetch-web:
-    image: ghcr.io/juniorbarchini-oss/vidfetch:1.2.0
+    image: ghcr.io/juniorbarchini-oss/vidfetch:1.3.0
     container_name: vidfetch-web
     ports:
       - "8080:8080"
@@ -10,6 +10,8 @@ services:
       - PGID=1000
       - VIDFETCH_DOWNLOAD_DIR=/downloads
       - YTDLP_COOKIES_FILE=/config/youtube_cookies.txt
+      # Optional. Write the password in a .env file next to this one.
+      - VIDFETCH_PASSWORD=${VIDFETCH_PASSWORD:-}
     volumes:
       - ./config:/config
       - ./data/downloads:/downloads

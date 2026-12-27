@@ -2,90 +2,79 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{{ app_name }}</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f0f0f">
+  <title>VidFetch</title>
   <link rel="stylesheet" href="/static/app.css?v={{ version }}">
 </head>
 <body>
   <div class="page">
-    <header class="hero">
-      <h1 class="hero-title">VidFetch Web</h1>
-      <p class="hero-subtitle">Remote downloads on your server</p>
+    <header class="top">
+      <h1>VidFetch</h1>
+      {% if locked %}<button id="logout" type="button" class="quiet">Log out</button>{% endif %}
     </header>
 
-    <main class="grid">
-      <section class="card">
-        <h2>1. Video link</h2>
-        <input id="url-input" type="text" placeholder="Paste the video link here...">
-        <div class="row">
-          <button id="scan-btn" type="button">Analyze</button>
-          <button id="paste-btn" type="button" class="secondary">Paste</button>
-        </div>
-      </section>
-
-      <section class="card">
-        <h2>Detected title</h2>
-        <p id="title-box">Not analyzed yet</p>
-      </section>
-
-      <section class="card">
-        <h2>2. Resolution</h2>
-        <select id="resolution-select">
-          <option value="best">Best available</option>
+    <main>
+      <form id="add" class="add">
+        <label class="sr" for="url">YouTube link</label>
+        <input id="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"
+               placeholder="Paste a YouTube link">
+        <button id="paste" type="button" class="secondary" hidden>Paste</button>
+        <label class="sr" for="quality">Quality</label>
+        <select id="quality">
+          <option value="1080">1080p</option>
+          <option value="720">720p</option>
+          <option value="480">480p</option>
+          <option value="max">Best (4K)</option>
         </select>
-      </section>
+        <button id="send" type="submit">Download</button>
+      </form>
+      <div id="notice" class="notice" role="status" hidden></div>
 
-      <section class="card">
-        <h2>3. Mode</h2>
-        <select id="mode-select">
-          <option value="single">Single video</option>
-          <option value="playlist">Full playlist</option>
-        </select>
-      </section>
-
-      <section class="card full">
-        <h2>Download folder</h2>
-        <input id="destination-input" type="text" value="{{ fixed_destination }}" readonly>
-        <p class="hint">
-          Downloads are saved to the server automatically.
-        </p>
-      </section>
-
-      <section class="card">
-        <h2>Actions</h2>
-        <div class="row">
-          <button id="download-btn" type="button">Download</button>
-          <button id="cancel-btn" type="button" class="secondary">Cancel</button>
-        </div>
-      </section>
-
-      <section class="card">
-        <h2>Status</h2>
-        <div class="status-box">
-          <p><strong>Status:</strong> <span id="status-box">Ready</span></p>
-          <p><strong>Progress:</strong> <span id="progress-box">0%</span></p>
-          <p><strong>Speed:</strong> <span id="speed-box">-</span></p>
-          <p><strong>Size:</strong> <span id="size-box">-</span></p>
-          <p><strong>Queue:</strong> <span id="queue-box">-</span></p>
-        </div>
-      </section>
-
-      <section class="card full">
-        <h2>Log</h2>
-        <pre id="log-box">VidFetch Web started.</pre>
-      </section>
-
-      <section class="card full version-card">
+      <div class="columns">
         <div>
-          <h2>Version {{ version }}</h2>
-          <p id="version-box" role="status">Not checked yet</p>
-          <a id="version-link" target="_blank" rel="noopener" hidden>See what's new</a>
+          <section aria-labelledby="active-title">
+            <h2 id="active-title">Downloading</h2>
+            <ul id="active" class="jobs"></ul>
+          </section>
+          <section aria-labelledby="queue-title">
+            <div class="section-head">
+              <h2 id="queue-title">Queue</h2>
+              <button id="cancel-all" type="button" class="quiet" hidden>Cancel all</button>
+            </div>
+            <ul id="queue" class="jobs"></ul>
+          </section>
         </div>
-        <button id="version-btn" type="button" class="secondary">Check for updates</button>
-      </section>
-    </main>
-  </div>
+        <section aria-labelledby="recent-title">
+          <h2 id="recent-title">Recent</h2>
+          <ul id="recent" class="jobs"></ul>
+        </section>
+      </div>
 
+      <details>
+        <summary>Send from YouTube</summary>
+        <p><strong>Computer:</strong> drag this button to the bookmarks bar and press it while you watch a video.</p>
+        <p><a id="bookmarklet" class="button secondary" href="#">Send to VidFetch</a></p>
+        <p><strong>iPad and iPhone:</strong> create a shortcut for the Share menu.</p>
+        <ol>
+          <li>In the Shortcuts app, create a new one and turn on "Show in Share Sheet", for URLs only.</li>
+          <li>Add the "URL Encode" action with the shortcut input.</li>
+          <li>Add "Open URLs" and write this address, followed by the encoded text:<br><code id="shortcut-url"></code></li>
+        </ol>
+      </details>
+
+      <details id="log-panel">
+        <summary>Technical details</summary>
+        <pre id="log" tabindex="0"></pre>
+      </details>
+    </main>
+
+    <footer class="version">
+      <p>Version {{ version }}. <span id="version-box" role="status">Not checked yet.</span>
+        <a id="version-link" target="_blank" rel="noopener" hidden>See what's new</a></p>
+      <button id="version-btn" type="button" class="quiet">Check for updates</button>
+    </footer>
+  </div>
   <script src="/static/app.js?v={{ version }}"></script>
 </body>
 </html>

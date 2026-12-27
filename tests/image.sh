@@ -63,12 +63,17 @@ check_user() { # USER:GROUP, and the options that choose them
     echo "ok: /config and the cookies are writable"
 
     echo "== $user, a download through the app"
-    run --network none -v "$work/downloads:/downloads" -v "$PWD/tests/fake-yt-dlp.sh:/usr/local/bin/yt-dlp:ro" "$@"
-    docker exec $name curl -fsS -H 'Content-Type: application/json' \
-        -d '{"url": "https://youtu.be/dQw4w9WgXcQ", "resolution": "best"}' http://127.0.0.1:8080/api/download
+    run --network none -v "$work/downloads:/downloads" -v "$PWD/tests/fake-yt-dlp.sh:/opt/yt-dlp/yt-dlp:ro" "$@"
+    docker exec $name curl -fsS -H 'Content-Type: application/json' -H 'X-VidFetch: 1' \
+        -d '{"url": "https://youtu.be/dQw4w9WgXcQ"}' http://127.0.0.1:8080/api/add
     echo
     sleep 2
     same "owner of the new video" "$(owner "$work/downloads/Video [dQw4w9WgXcQ].mp4")" "$user"
+    same "owner of the queue" "$(owner "$work/config/vidfetch.db")" "$user"
+    docker restart $name >/dev/null
+    sleep 3
+    docker exec $name curl -fsS http://127.0.0.1:8080/api/jobs | grep '"status":"done"' >/dev/null || fail "the queue was lost"
+    echo "ok: the queue survives a restart"
 }
 
 check_user 1000:1000
@@ -77,8 +82,9 @@ check_user 1234:2345 -e PUID=1234 -e PGID=2345
 echo "== started without root"
 folders
 sudo chown 1500:1500 "$work/downloads" "$work/config" "$work/config/youtube_cookies.txt"
-run --network none --user 1500:1500 -v "$work/downloads:/downloads"
+run --network none --user 1500:1500 -e VIDFETCH_PASSWORD=secret -v "$work/downloads:/downloads"
 process 1500 1500
+same "answer without the password" "$(docker exec $name curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/jobs)" 401
 silent
 tools 1500:1500
 
@@ -92,6 +98,7 @@ echo "== with internet, yt-dlp can still be updated"
 folders
 run -v "$work/downloads:/downloads"
 ! docker logs $name 2>&1 | grep -F "yt-dlp could not be updated" || fail "the update failed"
+docker exec -u 1000:1000 $name yt-dlp -U || fail "the web could not update yt-dlp every day"
 
 echo "== stops at once when asked"
 start=$SECONDS
