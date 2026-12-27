@@ -5,7 +5,7 @@ import pytest
 
 @pytest.fixture
 def fake_ytdlp(tmp_path, monkeypatch):
-    """Pone en PATH un yt-dlp de shell; devuelve el archivo con los argumentos recibidos."""
+    """Puts a shell yt-dlp in PATH; returns the file with the arguments it received."""
     def install(script: str):
         bin_dir = tmp_path / "bin"
         bin_dir.mkdir(exist_ok=True)

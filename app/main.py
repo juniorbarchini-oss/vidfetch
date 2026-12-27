@@ -21,7 +21,7 @@ from app.services.version import VersionCheck
 BASE_DIR = Path(__file__).resolve().parent.parent
 APP_DIR = BASE_DIR / "app"
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 updates = VersionCheck(VERSION, enabled=os.environ.get("UPDATE_CHECK", "true").lower() != "false")
 
@@ -101,20 +101,20 @@ def api_scan(payload: ScanRequest):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"No se pudo analizar: {exc}")
+        raise HTTPException(status_code=500, detail=f"Could not analyze the link: {exc}")
 
 
 @app.post("/api/download")
 async def api_download(payload: DownloadRequest):
     try:
         start_download(payload.url, payload.resolution, payload.mode)
-        return JSONResponse({"ok": True, "message": "Descarga iniciada"})
+        return JSONResponse({"ok": True, "message": "Download started"})
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"No se pudo iniciar la descarga: {exc}")
+        raise HTTPException(status_code=500, detail=f"Could not start the download: {exc}")
 
 
 @app.post("/api/cancel")
@@ -123,7 +123,7 @@ async def api_cancel():
         cancelled = cancel_download()
         return JSONResponse({"ok": True, "cancelled": cancelled})
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"No se pudo cancelar: {exc}")
+        raise HTTPException(status_code=500, detail=f"Could not cancel: {exc}")
 
 
 @app.get("/api/status")
