@@ -1,8 +1,13 @@
+import http.client
+import http.server
+import os
+import threading
 import xml.etree.ElementTree as ET
 
 import pytest
 
-from app.services.library import Library, clean
+from app.services import library as library_module
+from app.services.library import Library, clean, fetch_image
 
 A, B, C = "aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"
 JPG = b"\xff\xd8\xff rest"
@@ -112,3 +117,77 @@ def test_long_names_fit(library):
     assert path.name.endswith(f"[{A}].mp4")
     assert all(len(p.name.encode()) <= 255 for p in library.folder.rglob("*"))
     ET.parse(next(library.folder.rglob("*e122701*.nfo")))
+
+
+def test_an_empty_channel_file_is_written_again(library):
+    (library.folder / "A Channel").mkdir(parents=True)
+    (library.folder / "A Channel" / "tvshow.nfo").touch()
+    put(library, A)
+    assert "UC1" in (library.folder / "A Channel" / "tvshow.nfo").read_text()
+    assert put(library, B, channel_id="UC2").parts[0] == "A Channel [UC2]"
+
+
+def test_a_failed_write_leaves_the_previous_file(library, monkeypatch):
+    nfo = (library.folder / put(library, A)).with_suffix(".nfo")
+    before = nfo.read_text()
+
+    def full(*args):
+        raise OSError("No space left on device")
+    monkeypatch.setattr(os, "fsync", full)
+    with pytest.raises(OSError):
+        put(library, A, title="Other")
+    assert nfo.read_text() == before
+
+
+@pytest.mark.parametrize("error", [http.client.IncompleteRead(b""), ValueError("not JSON"), OSError(), RuntimeError()])
+def test_decoration_never_spoils_a_download(tmp_path, error):
+    def fail(_):
+        raise error
+    library = Library(tmp_path, image=fail, channel=fail)
+    assert (tmp_path / put(library)).exists()
+
+
+def test_a_picture_that_is_cut_off_is_rejected():
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(JPG)
+
+        def log_message(self, *args):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with pytest.raises(OSError):
+        fetch_image(f"http://127.0.0.1:{server.server_port}/")
+    server.shutdown()
+
+
+def test_a_channel_that_fails_is_not_asked_for_every_video(tmp_path):
+    asked, clock = [], [0.0]
+
+    def fail(channel_id):
+        asked.append(channel_id)
+        raise RuntimeError("blocked")
+    library = Library(tmp_path, image=lambda _: JPG, channel=fail, now=lambda: clock[0])
+    put(library, A)
+    put(library, B)
+    assert asked == ["UC1"]
+    clock[0] = library_module.ASK_AGAIN + 1
+    put(library, C)
+    assert asked == ["UC1", "UC1"]
+
+
+def test_the_channel_id_may_have_spaces_around(library):
+    folder = library.folder / "Old Name"
+    folder.mkdir(parents=True)
+    (folder / "tvshow.nfo").write_text('<tvshow><uniqueid type="youtube">\n  UC1\n</uniqueid></tvshow>')
+    assert put(library).parts[0] == "Old Name"
+
+
+def test_downloading_again_keeps_the_year(library):
+    first = put(library, A)
+    assert put(library, A, upload_date=None) == first
+    nfo = ET.parse((library.folder / first).with_suffix(".nfo"))
+    assert nfo.findtext("aired") == "2026-12-27" and nfo.findtext("season") == "2026"

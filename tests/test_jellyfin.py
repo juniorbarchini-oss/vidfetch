@@ -17,6 +17,8 @@ def server():
             seen.append((self.path, self.headers["Authorization"]))
             time.sleep(answer["wait"])
             self.send_response(answer["code"])
+            if "location" in answer:
+                self.send_header("Location", answer["location"])
             self.end_headers()
 
         def log_message(self, *args):
@@ -56,3 +58,10 @@ def test_no_answer(url):
 @pytest.mark.parametrize("url,key,on", [("", "", False), ("http://x", "", False), ("http://x", "k", True)])
 def test_needs_both_settings(url, key, on):
     assert Jellyfin(url, key).enabled is on
+
+
+def test_a_redirect_does_not_take_the_key_elsewhere(server):
+    server.answer.update(code=302, location=server.url + "/elsewhere")
+    with pytest.raises(JellyfinError, match="final address"):
+        Jellyfin(server.url, "secret").refresh()
+    assert len(server.seen) == 1

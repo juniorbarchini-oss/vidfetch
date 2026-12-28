@@ -14,7 +14,7 @@ services:
       - VIDFETCH_PASSWORD=${VIDFETCH_PASSWORD:-}
       # Optional. "jellyfin" makes a folder for each channel; "flat" leaves all videos together.
       - VIDFETCH_LAYOUT=${VIDFETCH_LAYOUT:-jellyfin}
-      # Optional. To update the Jellyfin library after each download. They go in the .env file too.
+      # Optional. To update the Jellyfin library when the queue is empty. They go in the .env file too.
       - JELLYFIN_URL=${JELLYFIN_URL:-}
       - JELLYFIN_API_KEY=${JELLYFIN_API_KEY:-}
     volumes:

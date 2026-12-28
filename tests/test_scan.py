@@ -103,3 +103,10 @@ def test_channel_info(fake_ytdlp):
     assert scan.channel_info("UC1") == {"description": "About", "image": "https://img/avatar"}
     sent = args.read_text().splitlines()
     assert sent[-2:] == ["--", "https://www.youtube.com/channel/UC1"] and sent[sent.index("--playlist-items") + 1] == "0"
+
+
+def test_channel_info_does_not_hold_the_queue(fake_ytdlp, monkeypatch):
+    fake_ytdlp("exec sleep 5")
+    monkeypatch.setattr(scan, "CHANNEL_TIMEOUT", 0.2)
+    with pytest.raises(scan.ScanError, match="too long"):
+        scan.channel_info("UC1")

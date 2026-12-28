@@ -94,7 +94,7 @@ The episode number is the month, the day and a counter.
 
 1. In Jellyfin, add a library of type **Shows** with the downloads folder. Turn off all the metadata and image downloaders, so that it
    uses the files from VidFetch.
-2. To update it after each download, create an API key in Jellyfin (Dashboard → API Keys) and add both lines to the `.env`
+2. To update it when the queue is empty, create an API key in Jellyfin (Dashboard → API Keys) and add both lines to the `.env`
    file next to `docker-compose.yml`:
    ```text
    JELLYFIN_URL=http://SERVER-IP:8096
@@ -140,7 +140,15 @@ cannot write, it says so in the log:
 docker compose logs
 ```
 
-Files downloaded with version 1.1.0 or earlier still belong to root. VidFetch does not change them.
+VidFetch does not change the folders of the channels or your videos. If you change `PUID` or `PGID`, or bring videos from
+somewhere else, the log warns you when it cannot write to some channel folder. To fix it, run this on the server, with your
+numbers and the path of your downloads:
+
+```bash
+sudo chown -R 1000:1000 /path/to/downloads
+```
+
+Files downloaded with version 1.1.0 or earlier still belong to root until you do this.
 
 You can also start the container without root, with `user:` in the Compose file. Then `PUID` and `PGID` are not used, the
 folders must already be writable by that user, and `yt-dlp` is only updated with each new version of VidFetch.
