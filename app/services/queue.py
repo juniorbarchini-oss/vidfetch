@@ -5,6 +5,7 @@ import re
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 import traceback
@@ -20,10 +21,12 @@ from app.services.ytdlp import TEMP, download_cmd, picture
 
 MINUTE, HOUR, DAY = 60, 3600, 24 * 3600
 GB = 10**9
-# How long the queue waits after each failure in a row. For the disk, it looks every minute whether there is space.
+# How long the queue waits after each failure in a row.
 WAITS = {
     "youtube": (30 * MINUTE, HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR),
     "network": (MINUTE, 5 * MINUTE, 15 * MINUTE, 30 * MINUTE, HOUR),
+    # Before that if there is space, which it looks at every minute. But a quota may never have as much as it asks for.
+    "disk": (HOUR,),
 }
 WAITS["folder"] = WAITS["network"]
 TRIES = 5  # of the same video, each after a wait. Then the problem may be that video, and the others should go on
@@ -53,13 +56,11 @@ def ytdlp_version() -> str:
         return ""
 
 
-def disk_space(folder: Path) -> tuple[int | None, int | None]:
-    """Free and total."""
+def free_space(folder: Path) -> int | None:
     try:
-        usage = shutil.disk_usage(folder)
-        return usage.free, usage.total
+        return shutil.disk_usage(folder).free
     except OSError:
-        return None, None
+        return None
 
 
 class Current:
@@ -73,7 +74,7 @@ class Current:
         self.process = None
         self.cancelled = False
         self.full = False  # stopped to leave space on the disk
-        self.looked = now()  # when the space was last checked
+        self.joining = False  # the picture and the sound
         self.info = {}
         self.files_done = 0
         self.percent = 0
@@ -118,7 +119,7 @@ class Current:
 class DownloadQueue:
     def __init__(self, store: Store, folder: Path, metadata=ask_metadata, update=update_ytdlp, now=time.monotonic, pause=5,
                  library: Library | None = None, jellyfin: Jellyfin | None = None, clock=time.time, wait=0, min_free=0,
-                 disk=disk_space, version=lambda: ""):
+                 free=free_space, look=5, version=lambda: ""):
         self.store = store
         self.folder = Path(folder)
         self.library = library or Library(self.folder)
@@ -140,7 +141,8 @@ class DownloadQueue:
         self._wait = wait  # seconds between videos
         self._next_at = now()
         self._min_free = min_free  # bytes
-        self._disk = disk
+        self._ask_free = free
+        self._look = look  # seconds between two looks at the space
         self._ask_version = version
         self._version = ""
         self._outdated = False  # yt-dlp may need an update
@@ -264,7 +266,10 @@ class DownloadQueue:
             for name in files:
                 path = os.path.join(folder, name)
                 if (m := FILE.fullmatch(name)) and m[1] == video and path != keep:
-                    stat = os.stat(path)
+                    try:
+                        stat = os.stat(path)
+                    except OSError:
+                        continue  # a broken link, for example
                     found[os.path.relpath(path, self.folder)] = [stat.st_ino, stat.st_size, stat.st_mtime_ns]
         return found
 
@@ -319,7 +324,7 @@ class DownloadQueue:
     # --- pauses ---
 
     def _free(self) -> int | None:
-        return self._disk(self.folder)[0]
+        return self._ask_free(self.folder)
 
     def _set_hold(self, hold):
         self._hold = hold
@@ -327,28 +332,33 @@ class DownloadQueue:
 
     def _pause_queue(self, kind, need=0):
         """"need" is the free space with which it goes on."""
-        hold = {"kind": kind, "until": None, "need": need, "step": 0}
-        if kind in WAITS:
-            if self._hold and self._hold["kind"] == kind:
-                hold["step"] = min(self._hold["step"] + 1, len(WAITS[kind]) - 1)
-            hold["until"] = self._clock() + WAITS[kind][hold["step"]]
+        step = min(self._hold["step"] + 1, len(WAITS[kind]) - 1) if self._hold and self._hold["kind"] == kind else 0
+        hold = {"kind": kind, "until": self._clock() + WAITS[kind][step], "need": need, "step": step}
         self._log.append(f"The queue is paused: {kind}")
         self._set_hold(hold)
 
     def _stopped(self) -> bool:
-        if not self._hold:
+        if not self._hold or self._clock() >= self._hold["until"]:
             return False
         if self._hold["kind"] == "disk":
             free = self._free()
             return free is not None and free < self._hold["need"]
-        return self._clock() < self._hold["until"]
+        return True
+
+    def _writable(self) -> bool:
+        try:
+            (self.folder / TEMP).mkdir(exist_ok=True)
+            with tempfile.TemporaryFile(dir=self.folder / TEMP):
+                return True
+        except OSError:
+            return False
 
     def _nap(self) -> float:
         """Until there may be something to do."""
         times = [MINUTE]
         if self._now() < self._next_at:
             times.append(self._next_at - self._now())
-        if self._hold and (self._hold["until"] or 0) > self._clock():
+        if self._hold and self._hold["until"] > self._clock():
             times.append(self._hold["until"] - self._clock())
         return max(min(times), 0.05)
 
@@ -358,16 +368,18 @@ class DownloadQueue:
         self._update()
         self._version = self._ask_version()
 
-    def _check_space(self, current):
-        """Joining the picture and the sound needs as much space again as what was downloaded."""
-        if not self._min_free or current.full or self._now() - current.looked < 5:
-            return
-        current.looked = self._now()
-        free = self._free()
-        if free is not None and free < self._min_free + current.downloaded:
-            with self._lock:
-                current.full = True
-                self._kill(current)
+    def _watch_space(self, current, ended):
+        """In its own thread, because joining the files can take minutes without a word."""
+        while not ended.wait(self._look):
+            free = self._free()
+            # Joining the picture and the sound needs as much space again as what was downloaded.
+            need = self._min_free + (0 if current.joining else current.downloaded)
+            if free is not None and free < need:
+                with self._lock:
+                    if not ended.is_set():
+                        current.full = True
+                        self._kill(current)
+                return
 
     # --- the thread ---
 
@@ -429,7 +441,7 @@ class DownloadQueue:
 
     def _download(self, job):
         current = self._current
-        output, file = deque(maxlen=60), ""
+        output, file, ended = deque(maxlen=60), "", threading.Event()
         try:
             cmd = download_cmd(job["id"], job["video_id"], job["quality"], self.folder)
             with self._lock:
@@ -440,10 +452,12 @@ class DownloadQueue:
                     )
             if current.process:
                 self._log.append(f"— {job['title'] or job['video_id']} —")
+                if self._min_free:
+                    threading.Thread(target=self._watch_space, args=(current, ended), daemon=True).start()
                 for line in current.process.stdout:
                     file = self._read(current, line.strip(), output) or file
-                    self._check_space(current)
                 code = current.process.wait()
+                ended.set()
                 if file:
                     file = str(self.library.place(Path(file), job["video_id"], current.info))
                 output.append(f"yt-dlp ended with code {code}")
@@ -454,6 +468,7 @@ class DownloadQueue:
                 self._kill(current)
                 current.process.wait()
         finally:
+            ended.set()
             with self._lock:
                 self._current = None
                 self._next_at = self._now() + self._wait
@@ -490,10 +505,12 @@ class DownloadQueue:
         again = job["tries"] < TRIES
         if kind == "disk":
             change = {}
-            free, total = self._disk(self.folder)
-            # With a margin, so as not to stop again at once, but never more than what the disk can have.
-            need = max(free or 0, self._min_free) + GB
-            self._pause_queue("disk", max(self._min_free, min(need, int(total * 0.95))) if total else need)
+            self._pause_queue("disk", max(self._free() or 0, self._min_free) + GB)  # so as not to stop again at once
+        elif kind == "folder":
+            if self._writable():
+                return False  # it is only about this video
+            change = {}
+            self._pause_queue(kind)
         elif kind in WAITS and again:
             self._pause_queue(kind)
         elif kind == "rejected" and not job["rejected"]:
@@ -523,6 +540,7 @@ class DownloadQueue:
         elif kind == "VFF":
             return rest
         elif line:
+            current.joining = current.joining or line.startswith("[Merger]")
             output.append(line)
             self._log.append(line)
         return None

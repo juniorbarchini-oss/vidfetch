@@ -270,8 +270,8 @@ function drawPaused({ paused, free }) {
   draw("paused", paused && [paused, paused.kind === "disk" && size(free)], () => {
     if (!paused) return [];
     const when = paused.until && new Date(paused.until * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
-    const next = when ? `It will try again on ${when}.`
-      : `There is ${size(free) || "nothing"} free, and it will go on by itself with ${size(paused.need)}.`;
+    const next = `It will try again on ${when}` + (paused.kind === "disk"
+      ? `, or as soon as there is ${size(paused.need)} free. Now there is ${size(free) || "nothing"}.` : ".");
     const early = paused.kind === "youtube" ? " Trying too soon can make it last longer." : "";
     return [
       make("p", { textContent: `The queue is paused. ${REASONS[paused.kind]} Nothing was lost. ${next}${early}` }),

@@ -1,6 +1,7 @@
 """The queue stops by itself when the problem is not one video, and goes on later."""
 import json
 import sqlite3
+import time
 
 import pytest
 
@@ -20,6 +21,7 @@ LIMITED = """echo 'WARNING: Unable to download webpage: HTTP Error 429: Too Many
 echo "ERROR: [youtube] $id: Sign in to confirm you're not a bot"; exit 1
 """
 OFFLINE = "echo 'ERROR: Failed to resolve www.youtube.com'; exit 1\n"
+DENIED = "[ \"$1\" = -U ] && exit 0\necho 'ERROR: unable to open for writing: [Errno 13] Permission denied: x'; exit 1\n"
 FORBIDDEN = "echo 'ERROR: unable to download video data: HTTP Error 403: Forbidden'; exit 1\n"
 
 
@@ -27,7 +29,7 @@ class World:
     """The time and the disk, moved by hand."""
 
     def __init__(self):
-        self.time, self.free, self.total, self.updates = 1000.0, 100 * GB, 1000 * GB, 0
+        self.time, self.free, self.updates = 1000.0, 100 * GB, 0
 
     def update(self):
         self.updates += 1
@@ -47,7 +49,8 @@ def make(tmp_path, world):
         folder.mkdir(exist_ok=True)
         queue = DownloadQueue(
             Store(tmp_path / "v.db"), folder, metadata=lambda _id: {}, library=Library(folder, layout="flat"),
-            now=lambda: world.time, clock=lambda: world.time, disk=lambda _folder: (world.free, world.total), update=world.update, **kwargs)
+            now=lambda: world.time, clock=lambda: world.time, free=lambda _folder: world.free, update=world.update,
+            look=0.05, **kwargs)
         made.append(queue)
         return queue
     yield build
@@ -180,7 +183,7 @@ def test_does_not_start_without_space(make, fake_ytdlp, wait_until, world):
     job = q.add(A, "1080")
     q.start()
     wait_until(lambda: paused(q))
-    assert paused(q) == {"kind": "disk", "until": None, "need": 10 * GB} and order(q) == []
+    assert paused(q) == {"kind": "disk", "until": 1000 + 3600, "need": 10 * GB} and order(q) == []
     q.resume()  # there is still no space
     wait_until(lambda: q._hold["need"])
     assert order(q) == []
@@ -292,24 +295,72 @@ def test_a_copy_that_was_replaced_is_not_old(make, fake_ytdlp, wait_until):
     assert (q.folder / f"Title [{A}].mp4").exists() and (q.folder / f"Title [{A}].mkv").exists()
 
 
-def test_goes_on_in_a_small_disk(make, fake_ytdlp, wait_until, world):
+def test_tries_again_even_if_the_space_never_comes(make, fake_ytdlp, wait_until, world):
+    """A small disk or a quota may never have the space that is asked for."""
     fake_ytdlp(START + "echo 'ERROR: unable to write data: [Errno 28] No space left on device'; exit 1")
-    world.free, world.total = 10.1 * GB, 11 * GB
+    world.free = 10.1 * GB
     q = make(min_free=10 * GB)
     q.add(A, "1080")
     q.start()
     wait_until(lambda: paused(q))
     world.free = 10.8 * GB
-    assert paused(q) is None
+    assert paused(q)
+    world.time += 3601
+    q.wake()
+    wait_until(lambda: len(order(q)) == 2)
 
 
-def test_a_folder_that_cannot_be_written_pauses(make, fake_ytdlp, wait_until):
-    fake_ytdlp(START + "echo 'ERROR: unable to open for writing: [Errno 13] Permission denied: x'; exit 1")
+def test_a_folder_that_cannot_be_written_pauses(make, fake_ytdlp, wait_until, world):
+    fake_ytdlp(DENIED)
+    q = make()
+    jobs = [q.add(v, "1080") for v in (A, B)]
+    q.folder.chmod(0o555)
+    try:
+        q.start()
+        for _ in range(8):  # more than the tries of a video
+            wait_until(lambda: paused(q))
+            assert paused(q)["kind"] == "folder" and [status(q, job) for job in jobs] == ["queued"] * 2
+            world.time += 3601
+            q.wake()
+            wait_until(lambda: q._hold["until"] > world.time)
+    finally:
+        q.folder.chmod(0o755)
+
+
+def test_a_permission_of_one_video_does_not_stop_the_others(make, fake_ytdlp, wait_until):
+    fake_ytdlp(DENIED)
     q = make()
     jobs = [q.add(v, "1080") for v in (A, B)]
     q.start()
+    wait_until(lambda: [status(q, job) for job in jobs] == ["error"] * 2)
+    assert paused(q) is None
+
+
+def test_checks_the_space_without_any_output(make, fake_ytdlp, wait_until, world):
+    """Joining the files can take minutes without a word. What is left then is the reserve, not twice the download."""
+    line = 'VFP {"status": "finished", "downloaded_bytes": 3000000000, "total_bytes": 3000000000}'
+    fake_ytdlp(START + f"echo '{line}'; echo '[Merger] Merging formats into x'; sleep 60")
+    q = make(min_free=10 * GB)
+    job = q.add(A, "1080")
+    q.start()
+    wait_until(lambda: q._current and q._current.joining)
+    world.free = 11 * GB
+    time.sleep(0.3)
+    assert status(q, job) == "downloading"
+    world.free = 9 * GB
     wait_until(lambda: paused(q))
-    assert paused(q)["kind"] == "folder" and [status(q, job) for job in jobs] == ["queued"] * 2
+    assert paused(q)["kind"] == "disk" and status(q, job) == "queued"
+
+
+def test_a_broken_link_is_not_a_copy(make, fake_ytdlp, wait_until):
+    fake_ytdlp(START + GOOD)
+    q = make()
+    link = q.folder / f"Link [{A}].mkv"
+    link.symlink_to(q.folder / "nowhere")
+    q.start()
+    job = q.add(A, "1080", again=True)
+    wait_until(lambda: status(q, job) == "done")
+    assert q.snapshot()["recent"][0]["copies"] == [] and link.is_symlink()
 
 
 def test_does_not_spin_after_a_pause_with_nothing_to_do(make, fake_ytdlp, wait_until, world):
