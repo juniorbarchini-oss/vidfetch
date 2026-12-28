@@ -40,24 +40,49 @@ def update_ytdlp() -> None:
 class Current:
     """The running download. Its progress is not saved: it only matters while it lasts."""
 
-    def __init__(self, job):
+    def __init__(self, job, now=time.monotonic):
         self.job = job
+        self._now = now
+        self._start = None  # when this file began, and how much of it was already there
+        self._before = 0  # bytes of the files that are done
         self.process = None
         self.cancelled = False
         self.info = {}
         self.files_done = 0
         self.percent = 0
         self.speed = None
+        self.downloaded = 0
+        self.left = None  # seconds
 
     def progress(self, data):
-        total = data.get("total_bytes") or data.get("total_bytes_estimate")
-        part = min((data.get("downloaded_bytes") or 0) / total, 1) if total else 0
+        size = data.get("downloaded_bytes") or 0
+        pieces = data.get("fragment_count") or 0
+        if pieces > 1:
+            # The total is a guess that starts at the size of the first piece, so it would seem done at once.
+            done, total = data.get("fragment_index") or 0, pieces
+        else:
+            done, total = size, data.get("total_bytes") or data.get("total_bytes_estimate")
+        part = min(done / total, 1) if total else 0
         # The picture comes first and then the sound, which is much smaller.
         now = 90 * part if self.files_done == 0 else 90 + 9 * part
         self.percent = max(self.percent, int(now))
         self.speed = data.get("speed")
+        self.downloaded = self._before + size
+        self.left = self._time_left(part)
         if data.get("status") == "finished":
             self.files_done += 1
+            self._before = self.downloaded
+            self._start = self.left = None
+
+    def _time_left(self, part):
+        """From the average since this file began, because the speed of each moment changes a lot."""
+        now = self._now()
+        if self._start is None:
+            self._start = now, part
+        began, there = self._start
+        if now - began < 5 or part <= there:
+            return None
+        return round((1 - part) * (now - began) / (part - there))
 
 
 class DownloadQueue:
@@ -188,7 +213,8 @@ class DownloadQueue:
             if current:
                 active = {
                     **self._public(self.store.get(current.job["id"])),
-                    "percent": current.percent, "speed": current.speed, "cancelling": current.cancelled,
+                    "percent": current.percent, "speed": current.speed, "downloaded": current.downloaded,
+                    "left": current.left, "cancelling": current.cancelled,
                 }
             return {
                 "active": active,

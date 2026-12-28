@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1 — 2026-12-28
+
+- The progress bar no longer jumps to 90% at the start of long videos that YouTube sends in pieces.
+- Shows how much has been downloaded and the time left.
+
 ## 1.4.0 — 2026-12-28
 
 - Videos are organized for Jellyfin: a folder for each channel, a season for each year, and the title, description, date and pictures of each video.
