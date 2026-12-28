@@ -116,7 +116,12 @@ url.addEventListener("input", () => say(""));
 
 quality.value = localStorage.getItem("quality") || "1080";
 if (!quality.value) quality.value = "1080";
-quality.addEventListener("change", () => localStorage.setItem("quality", quality.value));
+const hint = () => { $("quality-hint").hidden = quality.value !== "max"; };
+quality.addEventListener("change", () => {
+  localStorage.setItem("quality", quality.value);
+  hint();
+});
+hint();
 
 function fill(text) {
   url.value = text.trim();
@@ -174,7 +179,7 @@ function timeLeft(seconds) {
   if (minutes <= 1) return "less than a minute left";
   return (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`) + " left";
 }
-const qualityName = (name) => (name === "max" ? "Best" : name + "p");
+const qualityName = (name) => (name === "max" ? "Best available" : name + "p");
 
 async function order(path) {
   try {
@@ -191,7 +196,7 @@ function card(job, status, ...extra) {
     src: `https://i.ytimg.com/vi/${job.video_id}/mqdefault.jpg`, alt: "", loading: "lazy", referrerPolicy: "no-referrer",
   });
   image.addEventListener("error", () => { image.style.visibility = "hidden"; });
-  const about = [job.channel, qualityName(job.quality)].filter(Boolean).join(" · ");
+  const about = [job.channel, job.picture || qualityName(job.quality)].filter(Boolean).join(" · ");
   return make("li", {},
     image,
     make("div", { className: "info" },
@@ -219,15 +224,15 @@ function draw(id, data, cards, empty) {
 }
 
 let bar, barText;
-function drawActive(job) {
+function drawActive(job, waiting) {
   const { percent, speed: rate, downloaded, left, ...fixed } = job || {};
-  draw("active", job ? fixed : null, () => {
+  draw("active", job ? fixed : waiting, () => {
     if (!job) return [];
     bar = make("progress", { max: 100 });
     bar.setAttribute("aria-label", "Progress");
     barText = make("p", { className: "about" });
     return [card(job, [bar, barText], ...(job.cancelling ? [] : [cancelButton(job)]))];
-  }, "Nothing right now.");
+  }, waiting ? "Waiting a little before the next video, so that YouTube does not limit the connection." : "Nothing right now.");
   if (!job) return;
   bar.value = percent;
   barText.textContent = job.cancelling ? "Cancelling..."
@@ -237,7 +242,13 @@ function drawActive(job) {
 function recentCard(job) {
   if (job.status === "done") {
     const jellyfin = { sent: " · Sent to Jellyfin", pending: " · Jellyfin will be told soon" }[job.library] || "";
-    return card(job, [make("p", { className: "good", textContent: "✓ Done" + jellyfin })]);
+    const status = [make("p", { className: "good", textContent: "✓ Done" + jellyfin })];
+    if (!job.copies?.length) return card(job, status);
+    const names = job.copies.join("\n");
+    status.push(make("p", { className: "about", textContent: "There is an old copy: " + job.copies.join(", ") }), button("Delete old copy", () => {
+      if (confirm("Delete this for good?\n\n" + names)) order(`/api/jobs/${job.id}/delete-copies`);
+    }));
+    return card(job, status);
   }
   const failed = job.status === "error";
   const status = [make("p", { className: failed ? "bad" : "about", textContent: failed ? "✗ " + job.error : "Cancelled" })];
@@ -247,8 +258,35 @@ function recentCard(job) {
   return card(job, status, button("Retry", () => order(`/api/jobs/${job.id}/retry`)));
 }
 
+const REASONS = {
+  youtube: "YouTube is limiting this connection, because of too many requests in a short time.",
+  network: "There is no connection to YouTube.",
+  disk: "There is not enough space on the disk.",
+  folder: "The downloads folder cannot be written. Check its permissions.",
+};
+
+function drawPaused({ paused, free }) {
+  $("paused").hidden = !paused;
+  draw("paused", paused && [paused, paused.kind === "disk" && size(free)], () => {
+    if (!paused) return [];
+    const when = paused.until && new Date(paused.until * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+    const next = `It will try again on ${when}` + (paused.kind === "disk"
+      ? `, or as soon as there is ${size(paused.need)} free. Now there is ${size(free) || "nothing"}.` : ".");
+    const early = paused.kind === "youtube" ? " Trying too soon can make it last longer." : "";
+    return [
+      make("p", { textContent: `The queue is paused. ${REASONS[paused.kind]} Nothing was lost. ${next}${early}` }),
+      button("Resume now", () => order("/api/resume")),
+    ];
+  }, "");
+}
+
 function show(data) {
-  drawActive(data.active);
+  drawActive(data.active, data.waiting && !data.paused && data.queued_total > 0);
+  drawPaused(data);
+  $("retry-all").hidden = data.failed < 2;
+  $("retry-all").textContent = `Retry all (${data.failed})`;
+  $("server").textContent = [data.free === null ? "" : (size(data.free) || "0 GB") + " free", data.ytdlp && "yt-dlp " + data.ytdlp]
+    .filter(Boolean).join(" · ");
   const total = data.queued_total;
   $("queue-title").textContent = total ? `Queue (${total})` : "Queue";
   $("cancel-all").hidden = total === 0;
@@ -267,6 +305,8 @@ function show(data) {
 $("cancel-all").addEventListener("click", () => {
   if (confirm("Cancel the current download and everything in the queue?")) order("/api/jobs/cancel-all");
 });
+
+$("retry-all").addEventListener("click", () => order("/api/jobs/retry-failed"));
 
 async function drawLog() {
   if (!$("log-panel").open) return;

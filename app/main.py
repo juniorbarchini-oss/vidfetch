@@ -16,19 +16,31 @@ from app.services import scan
 from app.services.auth import COOKIE, DAYS, Auth
 from app.services.jellyfin import Jellyfin
 from app.services.library import LAYOUTS, Library
-from app.services.queue import DownloadQueue
+from app.services.queue import GB, DownloadQueue, ytdlp_version
 from app.services.scan import ScanError, scan_playlist
 from app.services.store import Store
 from app.services.version import VersionCheck
 from app.services.ytdlp import Quality, link_kind, normalize_url, video_id
 
 APP_DIR = Path(__file__).resolve().parent
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 
 updates = VersionCheck(VERSION, enabled=os.environ.get("UPDATE_CHECK", "true").lower() != "false")
 SECURE_COOKIE = f"{COOKIE}-secure"  # its own name: over HTTP, a browser cannot replace a cookie set over HTTPS
 auth = Auth(os.environ.get("VIDFETCH_PASSWORD", ""))
 queue: DownloadQueue | None = None
+
+
+def number(name: str, default: float) -> float:
+    text = os.environ.get(name) or str(default)
+    try:
+        value = float(text)
+        if 0 <= value < float("inf"):
+            return value
+    except ValueError:
+        pass
+    print(f'WARNING: {name} is "{text}", but it must be a number. Using {default}.', flush=True)
+    return default
 
 
 def make_queue() -> DownloadQueue:
@@ -45,7 +57,9 @@ def make_queue() -> DownloadQueue:
         print(f'WARNING: VIDFETCH_LAYOUT is "{layout}", but it can only be jellyfin or flat. Using jellyfin.', flush=True)
         layout = "jellyfin"
     jellyfin = Jellyfin(os.environ.get("JELLYFIN_URL", ""), os.environ.get("JELLYFIN_API_KEY", ""))
-    return DownloadQueue(store, folder, library=Library(folder, layout), jellyfin=jellyfin)
+    return DownloadQueue(
+        store, folder, library=Library(folder, layout), jellyfin=jellyfin, version=ytdlp_version,
+        wait=number("VIDFETCH_WAIT", 20), min_free=int(number("VIDFETCH_MIN_FREE_GB", 10) * GB))
 
 
 async def watch_versions():
@@ -205,6 +219,28 @@ def log():
 @app.post("/api/jobs/cancel-all")
 def cancel_all():
     return {"cancelled": queue.cancel_all()}
+
+
+@app.post("/api/jobs/retry-failed")
+def retry_failed():
+    return {"retried": queue.retry_failed()}
+
+
+@app.post("/api/resume")
+def resume():
+    queue.resume()
+    return {"ok": True}
+
+
+@app.post("/api/jobs/{job}/delete-copies")
+def delete_copies(job: int):
+    try:
+        deleted = queue.delete_copies(job)
+    except OSError as exc:
+        raise HTTPException(500, f"Could not delete it: {exc.strerror}") from None
+    if deleted is None:
+        raise HTTPException(409, "There is no old copy to delete")
+    return {"deleted": deleted}
 
 
 @app.post("/api/jobs/{job}/cancel")

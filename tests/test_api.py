@@ -172,3 +172,17 @@ def test_works_with_a_queue_that_became_read_only(tmp_path, monkeypatch, capsys,
     finally:
         item.chmod(0o755)
     assert "WARNING" in capsys.readouterr().out
+
+
+def test_retry_all_resume_and_old_copies(client):
+    add(client, VIDEO)
+    main.queue.store.update(1, status="error", finished_at=1)
+    assert client.post("/api/jobs/retry-failed").json() == {"retried": 1}
+    assert client.post("/api/resume").json() == {"ok": True}
+    assert client.post("/api/jobs/1/delete-copies").status_code == 409
+
+
+@pytest.mark.parametrize("text,value", [("5", 5), ("0", 0), ("2.5", 2.5), ("", 20), ("-1", 20), ("nan", 20), ("lots", 20)])
+def test_numbers_in_the_configuration(monkeypatch, text, value):
+    monkeypatch.setenv("VIDFETCH_WAIT", text)
+    assert main.number("VIDFETCH_WAIT", 20) == value

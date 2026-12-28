@@ -1,6 +1,6 @@
 import pytest
 
-from app.services.ytdlp import download_cmd, link_kind, normalize_url, video_id
+from app.services.ytdlp import download_cmd, link_kind, normalize_url, picture, video_id
 
 ID = "dQw4w9WgXcQ"
 
@@ -56,3 +56,11 @@ def test_best_quality(tmp_path):
     cmd = download_cmd(7, ID, "max", tmp_path)
     assert cmd[cmd.index("-f") + 1] == "bv*+ba/b" and "-S" not in cmd
     assert cmd[cmd.index("--merge-output-format") + 1] == "mkv"
+
+
+@pytest.mark.parametrize("width,height,codec,expected", [
+    (1920, 1080, "avc1.640028", "1080p H.264"), (3840, 1600, "av01.0.12M.08", "2160p AV1"),
+    (1080, 1920, "vp09.00.40.08", "1080p VP9"), (640, 480, "strange", "480p"), (None, None, None, ""),
+])
+def test_picture(width, height, codec, expected):
+    assert picture({"width": width, "height": height, "vcodec": codec}) == expected

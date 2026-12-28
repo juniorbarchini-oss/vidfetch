@@ -11,6 +11,8 @@ Paste a link, choose the quality, and the file is saved in the folder you choose
 - **Playlists and channels:** shows how many videos there are and asks first. Skips the ones you already have.
 - **Quality:** 1080p, 720p or 480p in MP4 (H.264/AAC when available), which almost every device can play, or the best one in MKV, up to 4K.
 - **Ready for Jellyfin:** a folder for each channel, with titles, descriptions, dates and pictures. It updates the library when it finishes.
+- **Careful with YouTube and your disk:** waits between videos, and pauses by itself when YouTube limits the connection, there is no
+  internet or the disk is almost full. It goes on later without losing anything.
 - **Send from YouTube:** a bookmark for computers and a shortcut in the Share menu of iPad and iPhone.
 - **Your user:** files belong to the user you choose, not to root.
 - **Password:** optional.
@@ -71,6 +73,8 @@ It sends no data about your installation. The page tells you, but it does not re
 
 - If you open a video from a playlist, it asks whether you want only that video or all of them.
 - File names end in `[ID]`. That is how it knows which videos you have, so keep it if you rename them.
+- After "Download again", if the name or the format changed, the old copy stays. The page tells you and can delete it.
+- "Best available" is saved in MKV, up to 4K when the video has it. Some TVs may not play it.
 - Live streams can be downloaded once they have ended.
 - Very long playlists and channels are limited to their first 2000 videos.
 - The "Paste" button only appears over HTTPS or on `localhost`, because of a browser restriction.
@@ -120,6 +124,8 @@ have are not moved in either case.
 | `PUID` | User that owns the downloaded files | `1000` |
 | `PGID` | Group that owns the downloaded files | `1000` |
 | `VIDFETCH_DOWNLOAD_DIR` | Downloads folder inside the container | `/downloads` |
+| `VIDFETCH_WAIT` | Seconds between videos | `20` |
+| `VIDFETCH_MIN_FREE_GB` | Downloads stop when less than this would be left on the disk. It is checked every few seconds; `0` turns it off | `10` |
 | `VIDFETCH_LAYOUT` | `jellyfin` makes a folder for each channel; `flat` leaves all videos together | `jellyfin` |
 | `JELLYFIN_URL` | Address of Jellyfin, to update its library | Not used |
 | `JELLYFIN_API_KEY` | Jellyfin API key | Not used |
@@ -153,21 +159,30 @@ Files downloaded with version 1.1.0 or earlier still belong to root until you do
 You can also start the container without root, with `user:` in the Compose file. Then `PUID` and `PGID` are not used, the
 folders must already be writable by that user, and `yt-dlp` is only updated with each new version of VidFetch.
 
-## If YouTube blocks the downloads (error 403)
+## If YouTube limits the connection
 
-1. Restart the container to update `yt-dlp`:
-   ```bash
-   docker compose restart
-   ```
-2. If it still fails, create `yt-dlp.conf` in the folder that you mounted at `/config`, with this content:
+After many downloads, YouTube may answer "too many requests" or ask to prove that you are not a robot. The queue pauses and tries
+again after 30 minutes, then after longer and longer waits, up to 6 hours. It usually passes by itself. If it happens often, raise
+`VIDFETCH_WAIT`.
+
+If it does not pass, the `yt-dlp.conf` of the next section has also helped with this. YouTube may then offer fewer formats.
+
+A cookies file from your account may help too, but YouTube could also limit that account. Leave it as the last resort.
+
+## If YouTube rejects the downloads (error 403)
+
+VidFetch tries again once by itself, and first updates `yt-dlp` if it was not updated in the last hour. After three videos in a row, the queue
+pauses as above. If it still fails:
+
+1. Create `yt-dlp.conf` in the folder that you mounted at `/config`, with this content:
    ```text
    --extractor-args "youtube:player-client=mweb,web_embedded,tv"
    ```
-3. Add this line to `volumes`, with the path of that folder, and keep the others:
+2. Add this line to `volumes`, with the path of that folder, and keep the others:
    ```yaml
    - ./config/yt-dlp.conf:/etc/yt-dlp.conf:ro
    ```
-4. Apply the change:
+3. Apply the change:
    ```bash
    docker compose up -d
    ```
