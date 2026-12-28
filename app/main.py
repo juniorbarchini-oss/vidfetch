@@ -23,7 +23,7 @@ from app.services.version import VersionCheck
 from app.services.ytdlp import Quality, link_kind, normalize_url, video_id
 
 APP_DIR = Path(__file__).resolve().parent
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 
 updates = VersionCheck(VERSION, enabled=os.environ.get("UPDATE_CHECK", "true").lower() != "false")
 SECURE_COOKIE = f"{COOKIE}-secure"  # its own name: over HTTP, a browser cannot replace a cookie set over HTTPS

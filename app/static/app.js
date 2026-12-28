@@ -163,6 +163,17 @@ $("shortcut-url").textContent = here;
 // --- queue ---
 
 const speed = (bytes) => (bytes ? (bytes / 1e6).toFixed(1) + " MB/s" : "");
+function size(bytes) {
+  if (!bytes) return "";
+  if (bytes >= 1e9) return (bytes / 1e9).toFixed(1) + " GB";
+  return bytes >= 1e6 ? Math.round(bytes / 1e6) + " MB" : Math.ceil(bytes / 1e3) + " KB";
+}
+function timeLeft(seconds) {
+  if (seconds == null) return "";
+  const minutes = Math.ceil(seconds / 60);
+  if (minutes <= 1) return "less than a minute left";
+  return (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`) + " left";
+}
 const qualityName = (name) => (name === "max" ? "Best" : name + "p");
 
 async function order(path) {
@@ -209,7 +220,7 @@ function draw(id, data, cards, empty) {
 
 let bar, barText;
 function drawActive(job) {
-  const { percent, speed: rate, ...fixed } = job || {};
+  const { percent, speed: rate, downloaded, left, ...fixed } = job || {};
   draw("active", job ? fixed : null, () => {
     if (!job) return [];
     bar = make("progress", { max: 100 });
@@ -220,7 +231,7 @@ function drawActive(job) {
   if (!job) return;
   bar.value = percent;
   barText.textContent = job.cancelling ? "Cancelling..."
-    : percent >= 99 ? "Finishing..." : [percent + "%", speed(rate)].filter(Boolean).join(" · ");
+    : percent >= 99 ? "Finishing..." : [percent + "%", size(downloaded), speed(rate), timeLeft(left)].filter(Boolean).join(" · ");
 }
 
 function recentCard(job) {

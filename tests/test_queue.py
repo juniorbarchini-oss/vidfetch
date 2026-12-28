@@ -6,7 +6,7 @@ import pytest
 
 from app.services.jellyfin import JellyfinError
 from app.services.library import Library
-from app.services.queue import DownloadQueue
+from app.services.queue import Current, DownloadQueue
 from app.services.store import Store
 
 A, B, C = "aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"
@@ -63,7 +63,53 @@ def test_progress(make, fake_ytdlp, wait_until):
     wait_until(lambda: (q.snapshot()["active"] or {}).get("percent", 0) > 0)
     active = q.snapshot()["active"]
     assert active["percent"] == 45 and active["speed"] == 2000000
+    assert active["downloaded"] == 50 and active["left"] is None
     assert not any("VFP" in line or "%" in line for line in q.log())  # one bar, not a line per step
+
+
+def fragment(index, downloaded, total, status="downloading"):
+    return {"status": status, "downloaded_bytes": downloaded, "total_bytes_estimate": total,
+            "fragment_index": index, "fragment_count": 1270}
+
+
+def test_progress_by_fragments():
+    """The real start of a long video: the first total is only that of the piece in progress."""
+    current = Current({}, now=lambda: 0)
+    current.progress(fragment(0, 712, 712))
+    assert current.percent == 0
+    current.progress(fragment(1, 712, 1808480.0))
+    current.progress(fragment(1, 1295187, 665647640.0))
+    assert current.percent == 0
+    current.progress(fragment(635, 800_000_000, 900_000_000))
+    assert current.percent == 45
+    current.progress(fragment(1270, 1_600_000_000, 1_600_000_000, "finished"))
+    assert current.percent == 90
+    current.progress({"status": "downloading", "downloaded_bytes": 50, "total_bytes": 100})
+    assert current.percent == 94 and current.downloaded == 1_600_000_050
+
+
+def test_progress_of_a_file_that_was_already_there():
+    """In a retry, yt-dlp only says that it has finished, without the downloaded bytes."""
+    current = Current({}, now=lambda: 0)
+    current.progress({"status": "finished", "total_bytes": 800_000_000})
+    assert current.percent == 90 and current.downloaded == 800_000_000
+    current.progress({"status": "downloading", "downloaded_bytes": 50, "total_bytes": 100})
+    assert current.percent == 94 and current.downloaded == 800_000_050
+
+
+def test_time_left():
+    clock = [100.0]
+    current = Current({}, now=lambda: clock[0])
+    current.progress(fragment(254, 1, 1))  # a resumed download: this part was already there
+    assert current.left is None
+    clock[0] += 2
+    current.progress(fragment(260, 1, 1))
+    assert current.left is None  # too soon to tell
+    clock[0] += 98
+    current.progress(fragment(508, 1, 1))
+    assert current.left == 300
+    current.progress(fragment(1270, 1, 1, "finished"))
+    assert current.left is None
 
 
 def test_a_failure_does_not_stop_the_queue(make, fake_ytdlp, wait_until):

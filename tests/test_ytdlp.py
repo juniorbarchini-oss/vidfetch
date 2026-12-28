@@ -47,6 +47,8 @@ def test_command(tmp_path):
     # The file you may already have is not touched until the queue replaces it.
     assert f"home:{tmp_path}/.vidfetch-tmp/7/new" in cmd and f"temp:{tmp_path}/.vidfetch-tmp/7" in cmd
     assert cmd[cmd.index("-o") + 1] == "%(title).150B [%(id)s].%(ext)s"
+    # Without these two, a long video in pieces seems to be almost done from the start.
+    assert "fragment_index,fragment_count" in cmd[cmd.index("--progress-template") + 1]
     assert "--no-playlist" in cmd and "--force-overwrites" not in cmd
 
 
