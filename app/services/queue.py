@@ -13,10 +13,13 @@ from collections import deque
 from pathlib import Path
 
 from app.services.errors import explain
+from app.services.jellyfin import Jellyfin, JellyfinError
+from app.services.library import Library
 from app.services.store import Store
 from app.services.ytdlp import TEMP, download_cmd
 
 DAY = 24 * 3600
+TELL_AGAIN = 300  # seconds, if Jellyfin does not answer
 RECENT = 50
 SHOWN = 100  # of the queue, on the page
 FILE = re.compile(r".*\[([\w-]{11})\]\.(?:mp4|mkv|webm|m4v|mov)", re.ASCII | re.DOTALL)
@@ -41,6 +44,7 @@ class Current:
         self.job = job
         self.process = None
         self.cancelled = False
+        self.info = {}
         self.files_done = 0
         self.percent = 0
         self.speed = None
@@ -57,9 +61,14 @@ class Current:
 
 
 class DownloadQueue:
-    def __init__(self, store: Store, folder: Path, metadata=ask_metadata, update=update_ytdlp, now=time.monotonic, pause=5):
+    def __init__(self, store: Store, folder: Path, metadata=ask_metadata, update=update_ytdlp, now=time.monotonic, pause=5,
+                 library: Library | None = None, jellyfin: Jellyfin | None = None):
         self.store = store
         self.folder = Path(folder)
+        self.library = library or Library(self.folder)
+        self.jellyfin = jellyfin or Jellyfin("", "")
+        self._jellyfin_error = ""
+        self._tell_at = now()
         self._metadata = metadata
         self._update = update
         self._now = now
@@ -186,11 +195,12 @@ class DownloadQueue:
                 "queued": [self._public(job) for job in self.store.queued(SHOWN)],
                 "queued_total": self.store.count_queued(),
                 "recent": [self._public(job) for job in self.store.recent(RECENT)],
+                "jellyfin_error": self._jellyfin_error,
             }
 
     @staticmethod
     def _public(job):
-        names = ("id", "video_id", "title", "channel", "quality", "status", "error", "detail", "finished_at")
+        names = ("id", "video_id", "title", "channel", "quality", "status", "error", "detail", "finished_at", "library")
         return {name: job[name] for name in names}
 
     # --- the thread ---
@@ -207,11 +217,27 @@ class DownloadQueue:
                     self._updated = self._now()
                     self._update()
                     continue
+                self._tell_jellyfin()
             except Exception:
                 traceback.print_exc()
                 self._bell.wait(self._pause)  # a full disk, for example: without a pause this would spin
                 continue
             self._bell.wait(60)
+
+    def _tell_jellyfin(self):
+        """Once for the whole queue, because it scans everything."""
+        if not self.jellyfin.enabled or self._now() < self._tell_at or not self.store.library_pending():
+            return
+        try:
+            self.jellyfin.refresh()
+        except JellyfinError as exc:
+            if str(exc) != self._jellyfin_error:
+                self._log.append(f"WARNING: {exc}")
+            self._jellyfin_error = str(exc)
+            self._tell_at = self._now() + TELL_AGAIN
+        else:
+            self._jellyfin_error = ""
+            self.store.library_sent()
 
     def _take(self):
         with self._lock:
@@ -229,7 +255,7 @@ class DownloadQueue:
         current = self._current
         output, file = deque(maxlen=60), ""
         try:
-            cmd = download_cmd(job["id"], job["video_id"], job["quality"], self.folder, bool(job["again"]))
+            cmd = download_cmd(job["id"], job["video_id"], job["quality"], self.folder)
             with self._lock:
                 if not current.cancelled and not self._stopping:
                     current.process = subprocess.Popen(
@@ -241,8 +267,8 @@ class DownloadQueue:
                 for line in current.process.stdout:
                     file = self._read(current, line.strip(), output) or file
                 code = current.process.wait()
-                if file and job["again"]:
-                    file = self._replace(file)
+                if file:
+                    file = str(self.library.place(Path(file), job["video_id"], current.info))
                 output.append(f"yt-dlp ended with code {code}")
         except Exception as exc:
             file = ""
@@ -258,7 +284,8 @@ class DownloadQueue:
     def _finish(self, job, current, output, file):
         # If the file reached its place it is complete, even if a stop was requested at the same time.
         if file:
-            self.store.update(job, status="done", file=file, finished_at=time.time())
+            self.store.update(job, status="done", file=file, finished_at=time.time(),
+                              library="pending" if self.jellyfin.enabled else "")
         elif current.cancelled:
             self.store.update(job, status="cancelled", finished_at=time.time())
         elif self._stopping:
@@ -275,7 +302,7 @@ class DownloadQueue:
         if kind == "VFP":
             current.progress(json.loads(rest))
         elif kind == "VFI":
-            info = json.loads(rest)
+            info = current.info = json.loads(rest)
             self.store.update(
                 current.job["id"], title=info.get("title") or "", channel=info.get("channel") or info.get("uploader") or "")
         elif kind == "VFF":
@@ -284,11 +311,6 @@ class DownloadQueue:
             output.append(line)
             self._log.append(line)
         return None
-
-    def _replace(self, file):
-        target = self.folder / Path(file).name
-        os.replace(file, target)
-        return str(target)
 
     def _name(self, job, video):
         try:

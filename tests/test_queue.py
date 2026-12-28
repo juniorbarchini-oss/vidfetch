@@ -4,6 +4,8 @@ import sqlite3
 
 import pytest
 
+from app.services.jellyfin import JellyfinError
+from app.services.library import Library
 from app.services.queue import DownloadQueue
 from app.services.store import Store
 
@@ -11,7 +13,7 @@ A, B, C = "aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"
 # Behaves like the real yt-dlp: downloads in the temporary folder and moves the result.
 OK = r'''
 for a in "$@"; do case "$a" in home:*) home=${a#home:};; temp:*) temp=${a#temp:};; esac; url=$a; done
-id=${url##*=}; mkdir -p "$temp"; echo "$id" >> "$home/order.log"
+id=${url##*=}; mkdir -p "$temp" "$home"; echo "$id" >> "$home/../../../order.log"
 echo "VFI {\"title\": \"Title $id\", \"channel\": \"Channel\"}"
 echo 'VFP {"status": "downloading", "downloaded_bytes": 50, "total_bytes": 100, "speed": 2000000}'
 '''
@@ -27,6 +29,7 @@ def make(tmp_path):
     def build(**kwargs):
         folder = tmp_path / "videos"
         folder.mkdir(exist_ok=True)
+        kwargs.setdefault("library", Library(folder, layout="flat"))
         queue = DownloadQueue(Store(tmp_path / "db" / "v.db"), folder, metadata=lambda _id: {}, **kwargs)
         made.append(queue)
         return queue
@@ -186,13 +189,13 @@ def test_snapshot_is_json(make):
     json.dumps(q.snapshot())
 
 
-NEW = """
-mkdir -p "$home"; f="$home/Title [$id].mp4"; echo new > "$f"; echo "VFF $f"
-"""
+NEW = '''
+f="$home/Title [$id].mp4"; echo new > "$f"; echo "VFF $f"
+'''
 
 
 def test_downloading_again_replaces_the_old_file_at_the_end(make, fake_ytdlp, wait_until):
-    fake_ytdlp(OK.replace('echo "$id" >>', ": #") + NEW)
+    fake_ytdlp(OK + NEW)
     q = make()
     old = q.folder / f"Title [{A}].mp4"
     old.write_text("old")
@@ -205,7 +208,7 @@ def test_downloading_again_replaces_the_old_file_at_the_end(make, fake_ytdlp, wa
 
 @pytest.mark.parametrize("end", ["echo 'ERROR: HTTP Error 403'; exit 1", "echo ready; exec sleep 30"])
 def test_the_old_file_survives_a_failed_or_cancelled_repeat(make, fake_ytdlp, wait_until, end):
-    fake_ytdlp(OK.replace('echo "$id" >>', ": #") + end)
+    fake_ytdlp(OK + end)
     q = make()
     old = q.folder / f"Title [{A}].mp4"
     old.write_text("old")
@@ -236,3 +239,73 @@ def test_recovers_when_the_database_cannot_be_written(make, fake_ytdlp, wait_unt
         os.kill(first, 0)
     full[0] = False
     wait_until(lambda: status(q, job) == "done")
+
+
+class FakeJellyfin:
+    enabled = True
+
+    def __init__(self, *answers):
+        self.answers, self.calls = list(answers), 0
+
+    def refresh(self):
+        self.calls += 1
+        answer = self.answers.pop(0) if self.answers else None
+        if answer:
+            raise answer
+
+
+def test_files_are_placed_in_the_library(make, fake_ytdlp, wait_until, tmp_path):
+    fake_ytdlp(OK + FINISH)
+    q = make(library=Library(tmp_path / "videos", image=lambda _: b"", channel=lambda _: {}, today=lambda: "20270102"))
+    q.start()
+    job = q.add(A, "1080")
+    wait_until(lambda: status(q, job) == "done")
+    assert q.store.get(job)["file"] == str(
+        q.folder / "Channel" / "Season 2027" / f"Channel - s2027e010201 - Title {A} [{A}].mp4")
+    assert q.downloaded() == {A}
+
+
+def test_jellyfin_is_told_once_the_queue_is_empty(make, fake_ytdlp, wait_until):
+    fake_ytdlp(OK + FINISH)
+    jellyfin = FakeJellyfin()
+    q = make(jellyfin=jellyfin)
+    jobs = [q.add(v, "1080") for v in (A, B, C)]
+    q.start()
+    wait_until(lambda: all(q.store.get(job)["library"] == "sent" for job in jobs))
+    assert jellyfin.calls == 1 and q.snapshot()["jellyfin_error"] == ""
+
+
+def test_a_failure_of_jellyfin_is_shown_and_tried_again(make, fake_ytdlp, wait_until):
+    fake_ytdlp(OK + FINISH)
+    clock = [0.0]
+    jellyfin = FakeJellyfin(JellyfinError("Jellyfin is not responding."))
+    q = make(jellyfin=jellyfin, now=lambda: clock[0])
+    q.start()
+    job = q.add(A, "1080")
+    wait_until(lambda: q.snapshot()["jellyfin_error"])
+    assert status(q, job) == "done" and q.store.get(job)["library"] == "pending"
+    q.wake()
+    clock[0] = 301
+    q.wake()
+    wait_until(lambda: q.store.get(job)["library"] == "sent")
+    assert jellyfin.calls == 2 and q.snapshot()["jellyfin_error"] == ""
+
+
+def test_without_jellyfin_nothing_is_pending(make, fake_ytdlp, wait_until):
+    fake_ytdlp(OK + FINISH)
+    q = make()
+    q.start()
+    job = q.add(A, "1080")
+    wait_until(lambda: status(q, job) == "done")
+    assert q.store.get(job)["library"] == ""
+
+
+def test_opens_a_queue_from_version_1_3(tmp_path):
+    path = tmp_path / "v.db"
+    Store(path)
+    db = sqlite3.connect(path)
+    db.execute("ALTER TABLE jobs DROP COLUMN library")
+    db.execute("INSERT INTO jobs (video_id, quality, queued_at) VALUES ('x', '1080', 1)")
+    db.commit()
+    db.close()
+    assert Store(path).queued()[0]["library"] == ""

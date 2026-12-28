@@ -224,7 +224,10 @@ function drawActive(job) {
 }
 
 function recentCard(job) {
-  if (job.status === "done") return card(job, [make("p", { className: "good", textContent: "✓ Done" })]);
+  if (job.status === "done") {
+    const jellyfin = { sent: " · Sent to Jellyfin", pending: " · Jellyfin will be told soon" }[job.library] || "";
+    return card(job, [make("p", { className: "good", textContent: "✓ Done" + jellyfin })]);
+  }
   const failed = job.status === "error";
   const status = [make("p", { className: failed ? "bad" : "about", textContent: failed ? "✗ " + job.error : "Cancelled" })];
   if (failed && job.detail) {
@@ -244,6 +247,8 @@ function show(data) {
     if (more > 0) cards.push(make("li", { className: "empty", textContent: `And ${more} more.` }));
     return cards;
   }, "The queue is empty.");
+  $("jellyfin").hidden = !data.jellyfin_error;
+  $("jellyfin").textContent = data.jellyfin_error + " The videos are saved, and it will be tried again.";
   draw("recent", data.recent, () => data.recent.map(recentCard), "Your downloads will appear here.");
   document.title = data.active ? `${data.active.percent}% · VidFetch` : "VidFetch";
 }

@@ -70,6 +70,14 @@ def _entries(info):
     return list(seen.values())
 
 
+def channel_info(channel_id: str) -> dict:
+    """The description of a channel and the address of its picture."""
+    info = json.loads(_run(build_base_cmd() + [
+        "--flat-playlist", "--playlist-items", "0", "--dump-single-json", "--", f"https://www.youtube.com/channel/{channel_id}"]))
+    pictures = {item.get("id"): item.get("url") for item in info.get("thumbnails") or []}
+    return {"description": info.get("description") or "", "image": pictures.get("avatar_uncropped") or ""}
+
+
 def scan_playlist(url: str) -> dict:
     url = _target(url)
     with _lock:
