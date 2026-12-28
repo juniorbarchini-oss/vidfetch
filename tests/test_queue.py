@@ -88,6 +88,15 @@ def test_progress_by_fragments():
     assert current.percent == 94 and current.downloaded == 1_600_000_050
 
 
+def test_progress_of_a_file_that_was_already_there():
+    """In a retry, yt-dlp only says that it has finished, without the downloaded bytes."""
+    current = Current({}, now=lambda: 0)
+    current.progress({"status": "finished", "total_bytes": 800_000_000})
+    assert current.percent == 90 and current.downloaded == 800_000_000
+    current.progress({"status": "downloading", "downloaded_bytes": 50, "total_bytes": 100})
+    assert current.percent == 94 and current.downloaded == 800_000_050
+
+
 def test_time_left():
     clock = [100.0]
     current = Current({}, now=lambda: clock[0])

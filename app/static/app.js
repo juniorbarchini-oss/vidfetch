@@ -163,9 +163,13 @@ $("shortcut-url").textContent = here;
 // --- queue ---
 
 const speed = (bytes) => (bytes ? (bytes / 1e6).toFixed(1) + " MB/s" : "");
-const size = (bytes) => (bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : bytes >= 1e6 ? Math.round(bytes / 1e6) + " MB" : "");
+function size(bytes) {
+  if (!bytes) return "";
+  if (bytes >= 1e9) return (bytes / 1e9).toFixed(1) + " GB";
+  return bytes >= 1e6 ? Math.round(bytes / 1e6) + " MB" : Math.ceil(bytes / 1e3) + " KB";
+}
 function timeLeft(seconds) {
-  if (seconds === null) return "";
+  if (seconds == null) return "";
   const minutes = Math.ceil(seconds / 60);
   if (minutes <= 1) return "less than a minute left";
   return (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`) + " left";

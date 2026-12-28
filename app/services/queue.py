@@ -55,9 +55,12 @@ class Current:
         self.left = None  # seconds
 
     def progress(self, data):
-        size = data.get("downloaded_bytes") or 0
+        finished = data.get("status") == "finished"
+        size = data.get("downloaded_bytes") or (data.get("total_bytes") if finished else 0) or 0
         pieces = data.get("fragment_count") or 0
-        if pieces > 1:
+        if finished:
+            done = total = 1
+        elif pieces > 1:
             # The total is a guess that starts at the size of the first piece, so it would seem done at once.
             done, total = data.get("fragment_index") or 0, pieces
         else:
@@ -69,7 +72,7 @@ class Current:
         self.speed = data.get("speed")
         self.downloaded = self._before + size
         self.left = self._time_left(part)
-        if data.get("status") == "finished":
+        if finished:
             self.files_done += 1
             self._before = self.downloaded
             self._start = self.left = None
