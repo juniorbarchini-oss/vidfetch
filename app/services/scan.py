@@ -10,6 +10,7 @@ from app.services.errors import explain
 from app.services.ytdlp import VIDEO_ID, build_base_cmd
 
 SCAN_TIMEOUT = 90  # seconds
+CHANNEL_TIMEOUT = 20  # it is only decoration, and the queue waits for it
 KEEP = 600  # seconds: it is not scanned again between asking and confirming
 MOST = 2000  # YouTube mixes have no end
 HIDDEN = {"[Private video]", "[Deleted video]"}
@@ -32,12 +33,12 @@ def stop() -> None:
         process.kill()
 
 
-def _run(cmd) -> str:
+def _run(cmd, timeout=None) -> str:
     process = subprocess.Popen(
         cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
     _running.add(process)
     try:
-        output, errors = process.communicate(timeout=SCAN_TIMEOUT)
+        output, errors = process.communicate(timeout=timeout or SCAN_TIMEOUT)
     except subprocess.TimeoutExpired:
         process.kill()
         process.communicate()
@@ -68,6 +69,15 @@ def _entries(info):
             "channel": item.get("channel") or item.get("uploader") or "",
         })
     return list(seen.values())
+
+
+def channel_info(channel_id: str) -> dict:
+    """The description of a channel and the address of its picture."""
+    info = json.loads(_run(build_base_cmd() + [
+        "--flat-playlist", "--playlist-items", "0", "--dump-single-json", "--", f"https://www.youtube.com/channel/{channel_id}"],
+        CHANNEL_TIMEOUT))
+    pictures = {item.get("id"): item.get("url") for item in info.get("thumbnails") or []}
+    return {"description": info.get("description") or "", "image": pictures.get("avatar_uncropped") or ""}
 
 
 def scan_playlist(url: str) -> dict:

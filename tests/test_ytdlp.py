@@ -44,7 +44,8 @@ def test_command(tmp_path):
     assert cmd[cmd.index("-S") + 1] == "res:720"
     assert cmd[cmd.index("-f") + 1].startswith("bv*[vcodec^=avc1]+ba[acodec^=mp4a]/")
     assert cmd[cmd.index("--merge-output-format") + 1] == "mp4"
-    assert f"home:{tmp_path}" in cmd and f"temp:{tmp_path}/.vidfetch-tmp/7" in cmd
+    # The file you may already have is not touched until the queue replaces it.
+    assert f"home:{tmp_path}/.vidfetch-tmp/7/new" in cmd and f"temp:{tmp_path}/.vidfetch-tmp/7" in cmd
     assert cmd[cmd.index("-o") + 1] == "%(title).150B [%(id)s].%(ext)s"
     assert "--no-playlist" in cmd and "--force-overwrites" not in cmd
 
@@ -53,9 +54,3 @@ def test_best_quality(tmp_path):
     cmd = download_cmd(7, ID, "max", tmp_path)
     assert cmd[cmd.index("-f") + 1] == "bv*+ba/b" and "-S" not in cmd
     assert cmd[cmd.index("--merge-output-format") + 1] == "mkv"
-
-
-def test_downloading_again_does_not_touch_the_existing_file(tmp_path):
-    cmd = download_cmd(7, ID, "1080", tmp_path, again=True)
-    assert f"home:{tmp_path}/.vidfetch-tmp/7/new" in cmd and f"home:{tmp_path}" not in cmd
-    assert "--force-overwrites" not in cmd

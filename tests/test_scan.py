@@ -95,3 +95,18 @@ def test_stop_ends_a_running_scan(fake_ytdlp, wait_until):
     scan.stop()
     thread.join(3)
     assert failed and not scan._running
+
+
+def test_channel_info(fake_ytdlp):
+    args = fake_ytdlp("echo '" + json.dumps({"description": "About", "thumbnails": [
+        {"id": "banner", "url": "https://img/banner"}, {"id": "avatar_uncropped", "url": "https://img/avatar"}]}) + "'")
+    assert scan.channel_info("UC1") == {"description": "About", "image": "https://img/avatar"}
+    sent = args.read_text().splitlines()
+    assert sent[-2:] == ["--", "https://www.youtube.com/channel/UC1"] and sent[sent.index("--playlist-items") + 1] == "0"
+
+
+def test_channel_info_does_not_hold_the_queue(fake_ytdlp, monkeypatch):
+    fake_ytdlp("exec sleep 5")
+    monkeypatch.setattr(scan, "CHANNEL_TIMEOUT", 0.2)
+    with pytest.raises(scan.ScanError, match="too long"):
+        scan.channel_info("UC1")

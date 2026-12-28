@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     error TEXT NOT NULL DEFAULT '',
     detail TEXT NOT NULL DEFAULT '',
     file TEXT NOT NULL DEFAULT '',
+    library TEXT NOT NULL DEFAULT '',       -- whether Jellyfin knows: pending, sent, or nothing without Jellyfin
     queued_at INTEGER NOT NULL,             -- nanoseconds: the order of the queue
     finished_at REAL
 );
@@ -32,6 +33,8 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._lock = threading.Lock()
         self._db.executescript(SCHEMA)
+        if "library" not in {row["name"] for row in self._db.execute("PRAGMA table_info(jobs)")}:  # from version 1.3
+            self._db.execute("ALTER TABLE jobs ADD COLUMN library TEXT NOT NULL DEFAULT ''")
         # A write that changes nothing: it fails here, and not later, if the file cannot be written.
         self._db.execute("BEGIN IMMEDIATE")
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
@@ -85,6 +88,12 @@ class Store:
 
     def waiting(self) -> set[str]:
         return {row["video_id"] for row in self._all("SELECT video_id FROM jobs WHERE status IN ('queued', 'downloading')")}
+
+    def library_pending(self) -> bool:
+        return bool(self._all("SELECT 1 FROM jobs WHERE library = 'pending' LIMIT 1"))
+
+    def library_sent(self) -> None:
+        self._run("UPDATE jobs SET library = 'sent' WHERE library = 'pending'")
 
     def requeue_unfinished(self) -> None:
         # They keep their queued_at, so they go back in front of those that were waiting.

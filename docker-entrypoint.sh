@@ -48,6 +48,16 @@ make_writable() {
 if $root; then mkdir -p "$DOWNLOADS" "$CONFIG"; fi
 make_writable "$DOWNLOADS" "downloads will fail"
 make_writable "$DOWNLOADS/.vidfetch-tmp" "downloads will fail"
+# shellcheck disable=SC2016
+as_user sh -c '
+    count=0
+    for nfo in "$1"/*/tvshow.nfo; do
+        for folder in "${nfo%/*}" "${nfo%/*}/Season "*; do
+            if [ -d "$folder" ] && ! [ -w "$folder" ]; then count=$((count + 1)); first=${first:-$folder}; fi
+        done
+    done
+    [ $count = 0 ] || echo "WARNING: user $2 cannot write to $count channel folders, so their new videos will fail. For example: $first. See Permissions in the README."
+' sh "$DOWNLOADS" "$($root && echo "$PUID:$PGID" || echo "$(id -u):$(id -g)")"
 make_writable "$CONFIG" "the queue cannot be saved"
 make_writable "$DB" "the queue cannot be saved"
 make_writable "$COOKIES" "yt-dlp cannot renew the cookies"

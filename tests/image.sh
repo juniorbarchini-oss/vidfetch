@@ -67,11 +67,13 @@ check_user() { # USER:GROUP, and the options that choose them
     docker exec $name curl -fsS -H 'Content-Type: application/json' -H 'X-VidFetch: 1' \
         -d '{"url": "https://youtu.be/dQw4w9WgXcQ"}' http://127.0.0.1:8080/api/add
     echo
-    sleep 2
-    same "owner of the new video" "$(owner "$work/downloads/Video [dQw4w9WgXcQ].mp4")" "$user"
+    sleep 5
+    same "owner of the new video" "$(owner "$work/downloads/A_ Channel/Season 2026/A_ Channel - s2026e122701 - Bread & _butter_ [dQw4w9WgXcQ].mp4")" "$user"
+    sudo chown 0:0 "$work/downloads/A_ Channel/Season 2026"
     same "owner of the queue" "$(owner "$work/config/vidfetch.db")" "$user"
     docker restart $name >/dev/null
     sleep 3
+    logged "cannot write to 1 channel folders"
     docker exec $name curl -fsS http://127.0.0.1:8080/api/jobs | grep '"status":"done"' >/dev/null || fail "the queue was lost"
     echo "ok: the queue survives a restart"
 }

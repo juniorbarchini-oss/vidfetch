@@ -62,3 +62,16 @@ def test_an_invalid_user_is_explained(start, env):
     result = start(**env)
     assert result.returncode == 1 and "must be numbers" in result.stdout
     assert "uvicorn" not in result.stdout
+
+
+@pytest.mark.skipif(os.getuid() == 0, reason="root can write everywhere")
+def test_warns_about_channels_of_another_user(start, tmp_path):
+    for name in ("Fine", "Not mine", "Other things"):
+        (tmp_path / "videos" / name / "Season 2026").mkdir(parents=True)
+    for name in ("Fine", "Not mine"):
+        (tmp_path / "videos" / name / "tvshow.nfo").touch()
+    for name in ("Not mine", "Other things"):
+        (tmp_path / "videos" / name / "Season 2026").chmod(0o555)
+    result = start(uid=os.getuid())
+    assert "cannot write to 1 channel folders" in result.stdout and "Not mine/Season 2026" in result.stdout
+    assert "Other things" not in result.stdout and "uvicorn app.main:app" in result.stdout

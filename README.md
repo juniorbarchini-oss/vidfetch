@@ -10,6 +10,7 @@ Paste a link, choose the quality, and the file is saved in the folder you choose
 - **Queue:** add several links in a row and close the page. Downloads go on, and resume if the server restarts.
 - **Playlists and channels:** shows how many videos there are and asks first. Skips the ones you already have.
 - **Quality:** 1080p, 720p or 480p in MP4 (H.264/AAC when available), which almost every device can play, or the best one in MKV, up to 4K.
+- **Ready for Jellyfin:** a folder for each channel, with titles, descriptions, dates and pictures. It updates the library when it finishes.
 - **Send from YouTube:** a bookmark for computers and a shortcut in the Share menu of iPad and iPhone.
 - **Your user:** files belong to the user you choose, not to root.
 - **Password:** optional.
@@ -69,11 +70,48 @@ It sends no data about your installation. The page tells you, but it does not re
 ## Usage
 
 - If you open a video from a playlist, it asks whether you want only that video or all of them.
-- Files are saved as `Title [ID].mp4`. That is how it knows which ones you have, so keep the `[ID]` in the name.
+- File names end in `[ID]`. That is how it knows which videos you have, so keep it if you rename them.
 - Live streams can be downloaded once they have ended.
 - Very long playlists and channels are limited to their first 2000 videos.
 - The "Paste" button only appears over HTTPS or on `localhost`, because of a browser restriction.
 - The bookmark and the shortcut are set up on the page itself, under "Send from YouTube".
+
+## Jellyfin
+
+Each channel is a series, and each year is a season:
+
+```text
+Channel/
+  tvshow.nfo
+  poster.jpg
+  Season 2026/
+    Channel - s2026e122701 - Title [ID].mp4
+    Channel - s2026e122701 - Title [ID].nfo
+    Channel - s2026e122701 - Title [ID]-thumb.jpg
+```
+
+The episode number is the month, the day and a counter.
+
+1. In Jellyfin, add a library of type **Shows** with the downloads folder. Turn off all the metadata and image downloaders, so that it
+   uses the files from VidFetch.
+2. To update it when the queue is empty, create an API key in Jellyfin (Dashboard → API Keys) and add both lines to the `.env`
+   file next to `docker-compose.yml`:
+   ```text
+   JELLYFIN_URL=http://SERVER-IP:8096
+   JELLYFIN_API_KEY=your-key
+   ```
+   `localhost` does not work here, because it would be the VidFetch container itself.
+3. Apply it with `docker compose up -d`.
+
+If your Compose file is from version 1.3.0 or earlier, also add these lines under `environment`:
+
+```yaml
+- JELLYFIN_URL=${JELLYFIN_URL:-}
+- JELLYFIN_API_KEY=${JELLYFIN_API_KEY:-}
+```
+
+If you prefer all the videos together in one folder, without those files, add `- VIDFETCH_LAYOUT=flat` there. Videos you already
+have are not moved in either case.
 
 ## Configuration
 
@@ -82,6 +120,9 @@ It sends no data about your installation. The page tells you, but it does not re
 | `PUID` | User that owns the downloaded files | `1000` |
 | `PGID` | Group that owns the downloaded files | `1000` |
 | `VIDFETCH_DOWNLOAD_DIR` | Downloads folder inside the container | `/downloads` |
+| `VIDFETCH_LAYOUT` | `jellyfin` makes a folder for each channel; `flat` leaves all videos together | `jellyfin` |
+| `JELLYFIN_URL` | Address of Jellyfin, to update its library | Not used |
+| `JELLYFIN_API_KEY` | Jellyfin API key | Not used |
 | `YTDLP_COOKIES_FILE` | YouTube cookies, optional | `/config/youtube_cookies.txt` |
 | `VIDFETCH_PASSWORD` | Password to log in | No password |
 | `VIDFETCH_DB` | Where the queue is saved | `/config/vidfetch.db` |
@@ -99,7 +140,15 @@ cannot write, it says so in the log:
 docker compose logs
 ```
 
-Files downloaded with version 1.1.0 or earlier still belong to root. VidFetch does not change them.
+VidFetch does not change the folders of the channels or your videos. If you change `PUID` or `PGID`, or bring videos from
+somewhere else, the log warns you when it cannot write to some channel folder. To fix it, run this on the server, with your
+numbers and the path of your downloads:
+
+```bash
+sudo chown -R 1000:1000 /path/to/downloads
+```
+
+Files downloaded with version 1.1.0 or earlier still belong to root until you do this.
 
 You can also start the container without root, with `user:` in the Compose file. Then `PUID` and `PGID` are not used, the
 folders must already be writable by that user, and `yt-dlp` is only updated with each new version of VidFetch.
@@ -125,7 +174,6 @@ folders must already be writable by that user, and `yt-dlp` is only updated with
 
 ## Next steps
 
-- Folders, details and thumbnails for Jellyfin.
 - Following channels and getting notified about new videos.
 
 ## Development

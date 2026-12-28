@@ -24,6 +24,19 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: pytest
 
+  jellyfin:
+    needs: test
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the image with a real Jellyfin
+        run: |
+          docker build -t vidfetch-check .
+          tests/jellyfin.sh vidfetch-check
+
   # On main, the publish job checks the same image that it publishes.
   image:
     needs: test

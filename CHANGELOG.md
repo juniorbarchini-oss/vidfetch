@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0 — 2026-12-28
+
+- Videos are organized for Jellyfin: a folder for each channel, a season for each year, and the title, description, date and pictures of each video.
+- After downloading, Jellyfin is asked to update its library, with `JELLYFIN_URL` and `JELLYFIN_API_KEY`.
+- **This changes where new videos are saved.** To keep them all together in one folder, as before, set `VIDFETCH_LAYOUT=flat`. Videos you already have are not moved, and are still recognized.
+
 ## 1.3.0 — 2026-12-28
 
 - Download queue: add several links in a row. It survives restarts and updates, and resumes what was unfinished.

@@ -68,8 +68,8 @@ def build_base_cmd() -> list[str]:
     return cmd
 
 
-def download_cmd(job: int, video: str, quality: str, folder: Path, again: bool = False) -> list[str]:
-    temp = folder / TEMP / str(job)  # "again" ends up in temp/new, so the copy you have is safe until the queue replaces it
+def download_cmd(job: int, video: str, quality: str, folder: Path) -> list[str]:
+    temp = folder / TEMP / str(job)  # the result ends up in temp/new, and the library puts it in its place
     if quality == "max":
         wanted, container = ["-f", "bv*+ba/b"], "mkv"
     else:
@@ -82,12 +82,12 @@ def download_cmd(job: int, video: str, quality: str, folder: Path, again: bool =
         # Lines with our own prefix, so as not to depend on the texts of yt-dlp.
         "--progress-template",
         "download:VFP %(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,speed})j",
-        "--print", "before_dl:VFI %(.{title,channel,uploader})j",
+        "--print", "before_dl:VFI %(.{title,channel,uploader,channel_id,upload_date,description})j",
         "--print", "after_move:VFF %(filepath)s",
         # A live stream in progress never ends and would block the queue.
         "--match-filters", "!is_live",
         *wanted, "--merge-output-format", container,
-        "-P", f"home:{temp / 'new' if again else folder}", "-P", f"temp:{temp}",
+        "-P", f"home:{temp / 'new'}", "-P", f"temp:{temp}",
         "-o", "%(title).150B [%(id)s].%(ext)s",
         "--", f"https://www.youtube.com/watch?v={video}",
     ]

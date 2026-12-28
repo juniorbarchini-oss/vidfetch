@@ -14,6 +14,8 @@ from pydantic import BaseModel
 
 from app.services import scan
 from app.services.auth import COOKIE, DAYS, Auth
+from app.services.jellyfin import Jellyfin
+from app.services.library import LAYOUTS, Library
 from app.services.queue import DownloadQueue
 from app.services.scan import ScanError, scan_playlist
 from app.services.store import Store
@@ -21,7 +23,7 @@ from app.services.version import VersionCheck
 from app.services.ytdlp import Quality, link_kind, normalize_url, video_id
 
 APP_DIR = Path(__file__).resolve().parent
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 
 updates = VersionCheck(VERSION, enabled=os.environ.get("UPDATE_CHECK", "true").lower() != "false")
 SECURE_COOKIE = f"{COOKIE}-secure"  # its own name: over HTTP, a browser cannot replace a cookie set over HTTPS
@@ -38,7 +40,12 @@ def make_queue() -> DownloadQueue:
     except (OSError, sqlite3.Error) as exc:
         print(f"WARNING: the queue cannot be saved in {path} ({exc}). It will be lost on restart.", flush=True)
         store = Store(None)
-    return DownloadQueue(store, folder)
+    layout = os.environ.get("VIDFETCH_LAYOUT") or "jellyfin"
+    if layout not in LAYOUTS:
+        print(f'WARNING: VIDFETCH_LAYOUT is "{layout}", but it can only be jellyfin or flat. Using jellyfin.', flush=True)
+        layout = "jellyfin"
+    jellyfin = Jellyfin(os.environ.get("JELLYFIN_URL", ""), os.environ.get("JELLYFIN_API_KEY", ""))
+    return DownloadQueue(store, folder, library=Library(folder, layout), jellyfin=jellyfin)
 
 
 async def watch_versions():
