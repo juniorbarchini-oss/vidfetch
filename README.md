@@ -165,7 +165,9 @@ After many downloads, YouTube may answer "too many requests" or ask to prove tha
 again after 30 minutes, then after longer and longer waits, up to 6 hours. It usually passes by itself. If it happens often, raise
 `VIDFETCH_WAIT`.
 
-A cookies file from your account may help, but YouTube could also limit that account. Leave it as the last resort.
+If it does not pass, the `yt-dlp.conf` of the next section has also helped with this. YouTube may then offer fewer formats.
+
+A cookies file from your account may help too, but YouTube could also limit that account. Leave it as the last resort.
 
 ## If YouTube rejects the downloads (error 403)
 

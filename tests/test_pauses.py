@@ -342,7 +342,7 @@ def test_a_permission_of_one_video_does_not_stop_the_others(make, fake_ytdlp, wa
 def test_checks_the_space_without_any_output(make, fake_ytdlp, wait_until, world):
     """Joining the files can take minutes without a word. What is left then is the reserve, not twice the download."""
     line = 'VFP {"status": "finished", "downloaded_bytes": 3000000000, "total_bytes": 3000000000}'
-    fake_ytdlp(START + f"echo '{line}'; echo '[Merger] Merging formats into x'; sleep 60")
+    fake_ytdlp(START + "echo 'VFI {\"format_id\": \"137+140\"}'\n" + f"sleep 0.2; echo '[Merger] x'; echo '{line}'; echo '[Merger] Merging formats into x'; sleep 60")
     q = make(min_free=10 * GB)
     job = q.add(A, "1080")
     q.start()
