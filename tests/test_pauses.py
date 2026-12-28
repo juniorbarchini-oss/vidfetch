@@ -194,7 +194,7 @@ def test_does_not_start_without_space(make, fake_ytdlp, wait_until, world):
 
 def test_stops_before_filling_the_disk(make, fake_ytdlp, wait_until, world):
     line = 'VFP {"status": "downloading", "downloaded_bytes": 3000000000, "total_bytes": 9000000000}'
-    fake_ytdlp(START + f"while true; do echo '{line}'; sleep 0.05; done")
+    fake_ytdlp(START + "echo 'VFI {\"format_id\": \"137+140\"}'\n" + f"while true; do echo '{line}'; sleep 0.05; done")
     q = make(min_free=10 * GB)
     job = q.add(A, "1080")
     q.start()
@@ -310,10 +310,13 @@ def test_tries_again_even_if_the_space_never_comes(make, fake_ytdlp, wait_until,
     wait_until(lambda: len(order(q)) == 2)
 
 
-def test_a_folder_that_cannot_be_written_pauses(make, fake_ytdlp, wait_until, world):
+@pytest.mark.parametrize("temp_exists", [False, True])
+def test_a_folder_that_cannot_be_written_pauses(make, fake_ytdlp, wait_until, world, temp_exists):
     fake_ytdlp(DENIED)
     q = make()
     jobs = [q.add(v, "1080") for v in (A, B)]
+    if temp_exists:
+        (q.folder / ".vidfetch-tmp").mkdir()  # still writable, but the finished video has to go to the folder
     q.folder.chmod(0o555)
     try:
         q.start()
@@ -350,6 +353,25 @@ def test_checks_the_space_without_any_output(make, fake_ytdlp, wait_until, world
     world.free = 9 * GB
     wait_until(lambda: paused(q))
     assert paused(q)["kind"] == "disk" and status(q, job) == "queued"
+
+
+def test_a_video_in_one_file_needs_no_space_to_join(make, fake_ytdlp, wait_until, world):
+    line = 'VFP {"status": "downloading", "downloaded_bytes": 1400000000, "total_bytes": 1500000000}'
+    fake_ytdlp(START + f"echo 'VFI {{\"format_id\": \"18\"}}'; echo '{line}'; sleep 0.5\n" + GOOD)
+    world.free = 10.6 * GB
+    q = make(min_free=10 * GB)
+    job = q.add(A, "1080")
+    q.start()
+    wait_until(lambda: status(q, job) == "done")
+
+
+def test_a_pause_without_a_date_does_not_break_the_queue(make, fake_ytdlp, wait_until):
+    fake_ytdlp(START + GOOD)
+    make().store.save("hold", {"kind": "disk", "until": None, "need": 10**15, "step": 0})
+    q = make()
+    job = q.add(A, "1080")
+    q.start()
+    wait_until(lambda: status(q, job) == "done")
 
 
 def test_a_broken_link_is_not_a_copy(make, fake_ytdlp, wait_until):

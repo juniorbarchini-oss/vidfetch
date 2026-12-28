@@ -148,6 +148,8 @@ class DownloadQueue:
         self._outdated = False  # yt-dlp may need an update
         self._rejected = 0  # videos in a row
         self._hold = store.load("hold")  # why the queue is stopped, and until when
+        if self._hold and not self._hold.get("until"):
+            self._hold = None
 
     # --- life ---
 
@@ -348,8 +350,10 @@ class DownloadQueue:
     def _writable(self) -> bool:
         try:
             (self.folder / TEMP).mkdir(exist_ok=True)
-            with tempfile.TemporaryFile(dir=self.folder / TEMP):
-                return True
+            for folder in (self.folder, self.folder / TEMP):
+                with tempfile.TemporaryFile(dir=folder):
+                    pass
+            return True
         except OSError:
             return False
 
@@ -373,7 +377,8 @@ class DownloadQueue:
         while not ended.wait(self._look):
             free = self._free()
             # Joining the picture and the sound needs as much space again as what was downloaded.
-            need = self._min_free + (0 if current.joining else current.downloaded)
+            joins = "+" in (current.info.get("format_id") or "") and not current.joining
+            need = self._min_free + (current.downloaded if joins else 0)
             if free is not None and free < need:
                 with self._lock:
                     if not ended.is_set():

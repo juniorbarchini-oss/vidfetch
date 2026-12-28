@@ -95,7 +95,7 @@ def download_cmd(job: int, video: str, quality: str, folder: Path) -> list[str]:
         # Lines with our own prefix, so as not to depend on the texts of yt-dlp.
         "--progress-template",
         "download:VFP %(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,speed,fragment_index,fragment_count})j",
-        "--print", "before_dl:VFI %(.{title,channel,uploader,channel_id,upload_date,description,width,height,vcodec})j",
+        "--print", "before_dl:VFI %(.{title,channel,uploader,channel_id,upload_date,description,width,height,vcodec,format_id})j",
         "--print", "after_move:VFF %(filepath)s",
         # A live stream in progress never ends and would block the queue.
         "--match-filters", "!is_live",
