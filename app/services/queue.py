@@ -25,6 +25,7 @@ WAITS = {
     "youtube": (30 * MINUTE, HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR),
     "network": (MINUTE, 5 * MINUTE, 15 * MINUTE, 30 * MINUTE, HOUR),
 }
+WAITS["folder"] = WAITS["network"]
 TRIES = 5  # of the same video, each after a wait. Then the problem may be that video, and the others should go on
 REJECTED_IN_A_ROW = 3  # videos with an error 403: it is no longer about one of them
 TELL_AGAIN = 300  # seconds, if Jellyfin does not answer
@@ -52,11 +53,13 @@ def ytdlp_version() -> str:
         return ""
 
 
-def free_space(folder: Path) -> int | None:
+def disk_space(folder: Path) -> tuple[int | None, int | None]:
+    """Free and total."""
     try:
-        return shutil.disk_usage(folder).free
+        usage = shutil.disk_usage(folder)
+        return usage.free, usage.total
     except OSError:
-        return None
+        return None, None
 
 
 class Current:
@@ -115,7 +118,7 @@ class Current:
 class DownloadQueue:
     def __init__(self, store: Store, folder: Path, metadata=ask_metadata, update=update_ytdlp, now=time.monotonic, pause=5,
                  library: Library | None = None, jellyfin: Jellyfin | None = None, clock=time.time, wait=0, min_free=0,
-                 free=free_space, version=lambda: ""):
+                 disk=disk_space, version=lambda: ""):
         self.store = store
         self.folder = Path(folder)
         self.library = library or Library(self.folder)
@@ -137,7 +140,7 @@ class DownloadQueue:
         self._wait = wait  # seconds between videos
         self._next_at = now()
         self._min_free = min_free  # bytes
-        self._free = free
+        self._disk = disk
         self._ask_version = version
         self._version = ""
         self._outdated = False  # yt-dlp may need an update
@@ -252,17 +255,18 @@ class DownloadQueue:
                 self._set_hold({**self._hold, "until": 0, "need": 0})
         self.wake()
 
-    def copies(self, video: str, keep: str) -> list[str]:
-        """Other files of the same video, from the downloads folder."""
-        found = []
+    def copies(self, video: str, keep: str) -> dict[str, list[int]]:
+        """Other files of the same video, from the downloads folder, with what tells if they were replaced later."""
+        found = {}
         for folder, folders, files in os.walk(self.folder):
             if TEMP in folders:
                 folders.remove(TEMP)
             for name in files:
                 path = os.path.join(folder, name)
                 if (m := FILE.fullmatch(name)) and m[1] == video and path != keep:
-                    found.append(os.path.relpath(path, self.folder))
-        return sorted(found)
+                    stat = os.stat(path)
+                    found[os.path.relpath(path, self.folder)] = [stat.st_ino, stat.st_size, stat.st_mtime_ns]
+        return found
 
     def delete_copies(self, job: int) -> int | None:
         """Only those that were shown, and only while the new one is there."""
@@ -271,7 +275,7 @@ class DownloadQueue:
             if not found or found["status"] != "done" or not found["copies"] or not os.path.isfile(found["file"]):
                 return None
             shown = json.loads(found["copies"])
-            old = [name for name in self.copies(found["video_id"], found["file"]) if name in shown]
+            old = [name for name, mark in self.copies(found["video_id"], found["file"]).items() if shown.get(name) == mark]
             for name in old:
                 os.unlink(self.folder / name)
                 self._log.append(f"Deleted the old copy: {name}")
@@ -303,16 +307,19 @@ class DownloadQueue:
                 "paused": {name: self._hold[name] for name in ("kind", "until", "need")} if self._stopped() else None,
                 "waiting": not active and self._now() < self._next_at,
                 "failed": self.store.count_failed(),
-                "free": self._free(self.folder),
+                "free": self._free(),
                 "ytdlp": self._version,
             }
 
     @staticmethod
     def _public(job):
         names = ("id", "video_id", "title", "channel", "quality", "picture", "status", "error", "detail", "finished_at", "library")
-        return {**{name: job[name] for name in names}, "copies": json.loads(job["copies"] or "[]")}
+        return {**{name: job[name] for name in names}, "copies": sorted(json.loads(job["copies"] or "{}"))}
 
     # --- pauses ---
+
+    def _free(self) -> int | None:
+        return self._disk(self.folder)[0]
 
     def _set_hold(self, hold):
         self._hold = hold
@@ -332,7 +339,7 @@ class DownloadQueue:
         if not self._hold:
             return False
         if self._hold["kind"] == "disk":
-            free = self._free(self.folder)
+            free = self._free()
             return free is not None and free < self._hold["need"]
         return self._clock() < self._hold["until"]
 
@@ -341,7 +348,7 @@ class DownloadQueue:
         times = [MINUTE]
         if self._now() < self._next_at:
             times.append(self._next_at - self._now())
-        if self._hold and self._hold["until"]:
+        if self._hold and (self._hold["until"] or 0) > self._clock():
             times.append(self._hold["until"] - self._clock())
         return max(min(times), 0.05)
 
@@ -356,7 +363,7 @@ class DownloadQueue:
         if not self._min_free or current.full or self._now() - current.looked < 5:
             return
         current.looked = self._now()
-        free = self._free(self.folder)
+        free = self._free()
         if free is not None and free < self._min_free + current.downloaded:
             with self._lock:
                 current.full = True
@@ -412,7 +419,7 @@ class DownloadQueue:
             job = self.store.next()
             if not job or self._stopped() or self._now() < self._next_at:
                 return None
-            free = self._free(self.folder)
+            free = self._free()
             if self._min_free and free is not None and free < self._min_free:
                 self._pause_queue("disk", self._min_free)
                 return None
@@ -455,7 +462,8 @@ class DownloadQueue:
     def _finish(self, job, current, output, file):
         # If the file reached its place it is complete, even if a stop was requested at the same time.
         if file:
-            copies = self.copies(current.job["video_id"], file) if current.job["again"] else []
+            copies = self.copies(current.job["video_id"], file) if current.job["again"] else {}
+            self.store.forget_copies(current.job["video_id"])  # only the last card offers to delete them
             self.store.update(job, status="done", file=file, finished_at=time.time(),
                               library="pending" if self.jellyfin.enabled else "", copies=json.dumps(copies) if copies else "")
             self._works()
@@ -482,8 +490,10 @@ class DownloadQueue:
         again = job["tries"] < TRIES
         if kind == "disk":
             change = {}
-            free = self._free(self.folder) or 0
-            self._pause_queue("disk", max(free, self._min_free) + GB)  # with a margin, so as not to stop again at once
+            free, total = self._disk(self.folder)
+            # With a margin, so as not to stop again at once, but never more than what the disk can have.
+            need = max(free or 0, self._min_free) + GB
+            self._pause_queue("disk", max(self._min_free, min(need, int(total * 0.95))) if total else need)
         elif kind in WAITS and again:
             self._pause_queue(kind)
         elif kind == "rejected" and not job["rejected"]:

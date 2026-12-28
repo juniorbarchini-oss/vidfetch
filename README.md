@@ -125,7 +125,7 @@ have are not moved in either case.
 | `PGID` | Group that owns the downloaded files | `1000` |
 | `VIDFETCH_DOWNLOAD_DIR` | Downloads folder inside the container | `/downloads` |
 | `VIDFETCH_WAIT` | Seconds between videos | `20` |
-| `VIDFETCH_MIN_FREE_GB` | Space that is always left free on the disk; `0` turns it off | `10` |
+| `VIDFETCH_MIN_FREE_GB` | Downloads stop when less than this would be left on the disk. It is checked every few seconds; `0` turns it off | `10` |
 | `VIDFETCH_LAYOUT` | `jellyfin` makes a folder for each channel; `flat` leaves all videos together | `jellyfin` |
 | `JELLYFIN_URL` | Address of Jellyfin, to update its library | Not used |
 | `JELLYFIN_API_KEY` | Jellyfin API key | Not used |
@@ -169,7 +169,8 @@ A cookies file from your account may help, but YouTube could also limit that acc
 
 ## If YouTube rejects the downloads (error 403)
 
-VidFetch updates `yt-dlp` and tries again once by itself. If it still fails:
+VidFetch tries again once by itself, and first updates `yt-dlp` if it was not updated in the last hour. After three videos in a row, the queue
+pauses as above. If it still fails:
 
 1. Create `yt-dlp.conf` in the folder that you mounted at `/config`, with this content:
    ```text

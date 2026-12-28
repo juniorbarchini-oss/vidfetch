@@ -6,6 +6,7 @@ LIMITED = r"HTTP Error 429|Too Many Requests"
 ROBOT = r"not a bot"
 REJECTED = r"HTTP Error 403|Requested format is not available"
 OFFLINE = r"name resolution|Network is unreachable|Connection refused|timed out|Failed to resolve"
+LOCKED = r"Permission denied|Read-only file system"
 
 RULES = [
     (FULL, "There is no space left on the disk."),
@@ -25,24 +26,31 @@ RULES = [
     (r"Video unavailable|not available", "The video is not available."),
     (r"HTTP Error 403", "YouTube rejected the download (error 403), also with yt-dlp up to date. Try again later."),
     (OFFLINE, "There is no connection to YouTube. Check the internet connection of the server."),
-    (r"Permission denied", "The downloads folder cannot be written. Check its permissions."),
+    (LOCKED, "The downloads folder cannot be written. Check its permissions."),
 ]
 
 
+def _split(lines) -> tuple[str, str]:
+    """All the text, and only the errors: a warning may be about something that yt-dlp then solved."""
+    lines = "\n".join(lines).splitlines()
+    return "\n".join(lines), "\n".join(line for line in lines if line.startswith("ERROR"))
+
+
 def explain(lines, otherwise="Could not download it. See the technical details.") -> str:
-    text = "\n".join(lines)
-    for pattern, message in RULES:
-        if re.search(pattern, text, re.IGNORECASE):
-            return message
+    text, errors = _split(lines)
+    for where in (errors, text):
+        for pattern, message in RULES:
+            if re.search(pattern, where, re.IGNORECASE):
+                return message
     return otherwise
 
 
 def problem(lines) -> str | None:
     """What went wrong when it is not only about this video, so that the queue does not lose the others too."""
-    text = "\n".join(lines)
-    errors = "\n".join(line for line in lines if line.startswith("ERROR"))
+    text, errors = _split(lines)
     for kind, pattern, where in (
-        ("disk", FULL, text), ("youtube", f"{LIMITED}|{ROBOT}", text), ("rejected", REJECTED, errors), ("network", OFFLINE, errors),
+        ("disk", FULL, text), ("youtube", f"{LIMITED}|{ROBOT}", errors), ("folder", LOCKED, errors),
+        ("rejected", REJECTED, errors), ("network", OFFLINE, errors),
     ):
         if re.search(pattern, where, re.IGNORECASE):
             return kind

@@ -17,7 +17,9 @@ from app.services.errors import explain, problem
     ("ERROR: Unable to download webpage: [Errno -3] Temporary failure in name resolution", "connection"),
     ("ERROR: [youtube] x: Requested format is not available. Use --list-formats", "usable format"),
     ("WARNING: [youtube] x: Unable to download webpage: HTTP Error 429: Too Many Requests\n"
-     "ERROR: [youtube] x: Sign in to confirm you’re not a bot. Use --cookies", "limiting this connection"),
+     "ERROR: [youtube] x: Sign in to confirm you’re not a bot. Use --cookies", "robot"),
+    ("WARNING: Unable to download webpage: HTTP Error 429: Too Many Requests\nERROR: [youtube] x: Private video", "is private"),
+    ("ERROR: Unable to download API page: HTTP Error 429: Too Many Requests", "limiting this connection"),
     ("ERROR: The provided YouTube account cookies are no longer valid", "Renew the cookies file"),
     ("ERROR: [youtube:tab] @x: This channel does not have a videos tab", "no regular videos"),
     ("ERROR: something odd", "details"),
@@ -28,7 +30,10 @@ def test_explain(line, expected):
 
 @pytest.mark.parametrize("line,expected", [
     ("ERROR: [youtube] x: Sign in to confirm you’re not a bot. Use --cookies", "youtube"),
-    ("WARNING: [youtube] x: Unable to download webpage: HTTP Error 429: Too Many Requests", "youtube"),
+    ("ERROR: Unable to download API page: HTTP Error 429: Too Many Requests", "youtube"),
+    ("WARNING: Unable to download webpage: HTTP Error 429: Too Many Requests\nERROR: [youtube] x: Private video", None),
+    ("ERROR: [Errno 13] Permission denied: '/downloads/x'", "folder"),
+    ("ERROR: unable to open for writing: [Errno 30] Read-only file system: '/downloads/x'", "folder"),
     ("ERROR: unable to write data: [Errno 28] No space left on device", "disk"),
     ("ERROR: unable to download video data: HTTP Error 403: Forbidden", "rejected"),
     ("ERROR: Unable to download webpage: [Errno -3] Temporary failure in name resolution", "network"),

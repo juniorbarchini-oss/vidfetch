@@ -243,7 +243,7 @@ function recentCard(job) {
   if (job.status === "done") {
     const jellyfin = { sent: " · Sent to Jellyfin", pending: " · Jellyfin will be told soon" }[job.library] || "";
     const status = [make("p", { className: "good", textContent: "✓ Done" + jellyfin })];
-    if (!job.copies.length) return card(job, status);
+    if (!job.copies?.length) return card(job, status);
     const names = job.copies.join("\n");
     status.push(make("p", { className: "about", textContent: "There is an old copy: " + job.copies.join(", ") }), button("Delete old copy", () => {
       if (confirm("Delete this for good?\n\n" + names)) order(`/api/jobs/${job.id}/delete-copies`);
@@ -262,6 +262,7 @@ const REASONS = {
   youtube: "YouTube is limiting this connection, because of too many requests in a short time.",
   network: "There is no connection to YouTube.",
   disk: "There is not enough space on the disk.",
+  folder: "The downloads folder cannot be written. Check its permissions.",
 };
 
 function drawPaused({ paused, free }) {

@@ -120,6 +120,9 @@ class Store:
             "UPDATE jobs SET status = 'queued', error = '', detail = '', finished_at = NULL, tries = 0, rejected = 0, "
             f"queued_at = ? + id WHERE {FAILED}", time.time_ns()).rowcount
 
+    def forget_copies(self, video: str) -> None:
+        self._run("UPDATE jobs SET copies = '' WHERE video_id = ?", video)
+
     def load(self, name: str):
         rows = self._all("SELECT value FROM state WHERE name = ?", name)
         return json.loads(rows[0]["value"]) if rows else None
