@@ -1,0 +1,271 @@
+"""The queue stops by itself when the problem is not one video, and goes on later."""
+import json
+import sqlite3
+
+import pytest
+
+from app.services.library import Library
+from app.services.queue import GB, DownloadQueue
+from app.services.store import Store
+
+A, B, C, D = "aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"
+START = r'''
+[ "$1" = -U ] && exit 0
+for a in "$@"; do case "$a" in home:*) home=${a#home:};; temp:*) temp=${a#temp:};; esac; url=$a; done
+id=${url##*=}; mkdir -p "$temp" "$home"; echo "$id" >> "$home/../../../order.log"
+echo "VFI {\"title\": \"Title $id\", \"channel\": \"Channel\", \"width\": 1920, \"height\": 1080, \"vcodec\": \"vp09.00.40.08\"}"
+'''
+GOOD = 'f="$home/Title [$id].mp4"; echo video > "$f"; echo "VFF $f"\n'
+LIMITED = """echo 'WARNING: Unable to download webpage: HTTP Error 429: Too Many Requests'
+echo "ERROR: [youtube] $id: Sign in to confirm you're not a bot"; exit 1
+"""
+OFFLINE = "echo 'ERROR: Failed to resolve www.youtube.com'; exit 1\n"
+FORBIDDEN = "echo 'ERROR: unable to download video data: HTTP Error 403: Forbidden'; exit 1\n"
+
+
+class World:
+    """The time and the disk, moved by hand."""
+
+    def __init__(self):
+        self.time, self.free, self.updates = 1000.0, 100 * GB, 0
+
+    def update(self):
+        self.updates += 1
+
+
+@pytest.fixture
+def world():
+    return World()
+
+
+@pytest.fixture
+def make(tmp_path, world):
+    made = []
+
+    def build(**kwargs):
+        folder = tmp_path / "videos"
+        folder.mkdir(exist_ok=True)
+        queue = DownloadQueue(
+            Store(tmp_path / "v.db"), folder, metadata=lambda _id: {}, library=Library(folder, layout="flat"),
+            now=lambda: world.time, clock=lambda: world.time, free=lambda _folder: world.free, update=world.update, **kwargs)
+        made.append(queue)
+        return queue
+    yield build
+    for queue in made:
+        queue.stop()
+
+
+def order(queue):
+    log = queue.folder / "order.log"
+    return log.read_text().split() if log.exists() else []
+
+
+def status(queue, job):
+    with queue._lock:
+        return queue.store.get(job)["status"]
+
+
+def paused(queue):
+    return queue.snapshot()["paused"]
+
+
+def test_when_youtube_limits_nothing_is_lost(make, fake_ytdlp, wait_until, world):
+    fake_ytdlp(START + LIMITED)
+    q = make()
+    jobs = [q.add(v, "1080") for v in (A, B, C)]
+    q.start()
+    wait_until(lambda: paused(q))
+    assert paused(q) == {"kind": "youtube", "until": 1000 + 1800, "need": 0}
+    assert [status(q, job) for job in jobs] == ["queued"] * 3 and order(q) == [A]
+    world.time += 1799
+    q.wake()
+    assert order(q) == [A]
+    world.time += 1
+    q.wake()
+    wait_until(lambda: paused(q))
+    assert order(q) == [A, A] and paused(q)["until"] == world.time + 3600  # longer each time
+    fake_ytdlp(START + GOOD)
+    world.time += 3600
+    q.wake()
+    wait_until(lambda: status(q, jobs[2]) == "done")
+    assert order(q) == [A, A, A, B, C] and paused(q) is None and q.store.load("hold") is None
+
+
+def test_resume_now(make, fake_ytdlp, wait_until):
+    fake_ytdlp(START + LIMITED)
+    q = make()
+    job = q.add(A, "1080")
+    q.start()
+    wait_until(lambda: paused(q))
+    fake_ytdlp(START + GOOD)
+    q.resume()
+    wait_until(lambda: status(q, job) == "done")
+
+
+def test_the_pause_survives_a_restart(make, fake_ytdlp, wait_until, world):
+    fake_ytdlp(START + LIMITED)
+    first = make()
+    job = first.add(A, "1080")
+    first.start()
+    wait_until(lambda: paused(first))
+    first.stop()
+    fake_ytdlp(START + GOOD)
+    second = make()
+    second.start()
+    assert paused(second)["kind"] == "youtube" and order(second) == [A]
+    world.time += 1800
+    second.wake()
+    wait_until(lambda: status(second, job) == "done")
+
+
+def test_a_video_that_always_fails_does_not_block_the_rest(make, fake_ytdlp, wait_until, world):
+    fake_ytdlp(START + f'[ "$id" = {A} ] && {{ ' + OFFLINE.strip() + "; }\n" + GOOD)
+    q = make()
+    bad, good = q.add(A, "1080"), q.add(B, "1080")
+    q.start()
+    for tries in range(1, 6):
+        wait_until(lambda: paused(q) and q.store.get(bad)["tries"] == tries)
+        world.time += 3600
+        q.wake()
+    wait_until(lambda: status(q, good) == "done")
+    assert status(q, bad) == "error" and "connection" in q.store.get(bad)["error"]
+
+
+def test_an_error_of_one_video_does_not_pause(make, fake_ytdlp, wait_until):
+    fake_ytdlp(START + f'[ "$id" = {A} ] && {{ echo "ERROR: Private video"; exit 1; }}\n' + GOOD)
+    q = make()
+    bad, good = q.add(A, "1080"), q.add(B, "1080")
+    q.start()
+    wait_until(lambda: status(q, good) == "done")
+    assert status(q, bad) == "error" and paused(q) is None
+
+
+def test_after_403_it_updates_and_tries_once_more(make, fake_ytdlp, wait_until, world):
+    fake_ytdlp(START + f'[ $(grep -c "$id" "$home/../../../order.log") = 1 ] && {{ ' + FORBIDDEN.strip() + "; }\n" + GOOD)
+    q = make()
+    world.time += 3600  # it was not updated just now
+    job = q.add(A, "1080")
+    q.start()
+    wait_until(lambda: status(q, job) == "done")
+    assert order(q) == [A, A] and world.updates == 1
+
+
+def test_many_403_pause_the_queue(make, fake_ytdlp, wait_until):
+    fake_ytdlp(START + FORBIDDEN)
+    q = make()
+    jobs = [q.add(v, "1080") for v in (A, B, C, D)]
+    q.start()
+    wait_until(lambda: paused(q))
+    assert [status(q, job) for job in jobs] == ["error", "error", "queued", "queued"]
+    assert order(q) == [A, A, B, B, C, C]
+
+
+def test_waits_between_videos(make, fake_ytdlp, wait_until, world):
+    fake_ytdlp(START + GOOD)
+    q = make(wait=20)
+    first, second = q.add(A, "1080"), q.add(B, "1080")
+    q.start()
+    wait_until(lambda: status(q, first) == "done")
+    q.wake()
+    assert q.snapshot()["waiting"] is True and order(q) == [A]
+    world.time += 20
+    q.wake()
+    wait_until(lambda: status(q, second) == "done")
+
+
+def test_does_not_start_without_space(make, fake_ytdlp, wait_until, world):
+    fake_ytdlp(START + GOOD)
+    world.free = 9 * GB
+    q = make(min_free=10 * GB)
+    job = q.add(A, "1080")
+    q.start()
+    wait_until(lambda: paused(q))
+    assert paused(q) == {"kind": "disk", "until": None, "need": 10 * GB} and order(q) == []
+    q.resume()  # there is still no space
+    wait_until(lambda: q._hold["need"])
+    assert order(q) == []
+    world.free = 11 * GB
+    q.wake()
+    wait_until(lambda: status(q, job) == "done")
+
+
+def test_stops_before_filling_the_disk(make, fake_ytdlp, wait_until, world):
+    line = 'VFP {"status": "downloading", "downloaded_bytes": 3000000000, "total_bytes": 9000000000}'
+    fake_ytdlp(START + f"while true; do echo '{line}'; sleep 0.05; done")
+    q = make(min_free=10 * GB)
+    job = q.add(A, "1080")
+    q.start()
+    wait_until(lambda: (q.snapshot()["active"] or {}).get("downloaded"))
+    world.free, world.time = 12 * GB, world.time + 10  # joining the files would need another 3
+    wait_until(lambda: paused(q))
+    assert status(q, job) == "queued" and paused(q)["kind"] == "disk"
+    assert (q.folder / ".vidfetch-tmp" / str(job)).exists()  # to go on from there
+    world.free = 12.5 * GB
+    assert paused(q)
+    world.free = 14 * GB
+    assert paused(q) is None
+
+
+def test_retry_all(make):
+    q = make()
+    ids = [q.add(v, "1080") for v in (A, B, C, D)]
+    for job in ids[:3]:
+        q.store.update(job, status="error", error="x", finished_at=1)
+    q.store.update(ids[3], status="done", finished_at=1)
+    again = q.add(A, "1080")  # already asked for again
+    assert q.snapshot()["failed"] == 2
+    assert q.retry_failed() == 2 and q.snapshot()["failed"] == 0
+    assert [job["id"] for job in q.store.queued()] == [again, ids[1], ids[2]]
+
+
+def test_real_quality(make, fake_ytdlp, wait_until):
+    fake_ytdlp(START + GOOD)
+    q = make()
+    job = q.add(A, "max")
+    q.start()
+    wait_until(lambda: status(q, job) == "done")
+    assert q.snapshot()["recent"][0]["picture"] == "1080p VP9"
+
+
+def test_old_copies(make, fake_ytdlp, wait_until):
+    fake_ytdlp(START + GOOD)
+    q = make()
+    old, other = q.folder / f"Old name [{A}].mkv", q.folder / f"Other [{B}].mkv"
+    old.touch()
+    other.touch()
+    q.start()
+    job = q.add(A, "1080", again=True)
+    wait_until(lambda: status(q, job) == "done")
+    assert q.snapshot()["recent"][0]["copies"] == [old.name] and old.exists()
+    later = q.folder / f"Later [{A}].mkv"
+    later.touch()  # not shown, so not deleted
+    assert q.delete_copies(job) == 1
+    assert not old.exists() and other.exists() and later.exists() and (q.folder / f"Title {A} [{A}].mp4").exists() is False
+    assert (q.folder / f"Title [{A}].mp4").exists()
+    assert q.delete_copies(job) is None and q.snapshot()["recent"][0]["copies"] == []
+
+
+def test_the_old_copy_stays_if_the_new_one_is_gone(make, fake_ytdlp, wait_until):
+    fake_ytdlp(START + GOOD)
+    q = make()
+    old = q.folder / f"Old name [{A}].mkv"
+    old.touch()
+    q.start()
+    job = q.add(A, "1080", again=True)
+    wait_until(lambda: status(q, job) == "done")
+    (q.folder / f"Title [{A}].mp4").unlink()
+    assert q.delete_copies(job) is None and old.exists()
+
+
+def test_opens_a_queue_from_version_1_4(tmp_path):
+    db = sqlite3.connect(tmp_path / "v.db")
+    db.execute("""CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, video_id TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
+        channel TEXT NOT NULL DEFAULT '', quality TEXT NOT NULL, again INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'queued', error TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '',
+        file TEXT NOT NULL DEFAULT '', library TEXT NOT NULL DEFAULT '', queued_at INTEGER NOT NULL, finished_at REAL)""")
+    db.execute(f"INSERT INTO jobs (video_id, quality, queued_at, status, finished_at) VALUES ('{A}', '1080', 1, 'error', 1)")
+    db.commit()
+    db.close()
+    q = DownloadQueue(Store(tmp_path / "v.db"), tmp_path, metadata=lambda _id: {})
+    json.dumps(q.snapshot())
+    assert q.snapshot()["recent"][0]["copies"] == [] and q.retry_failed() == 1

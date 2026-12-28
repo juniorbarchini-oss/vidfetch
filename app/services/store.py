@@ -1,4 +1,5 @@
 """The jobs, in SQLite: they survive restarts and updates."""
+import json
 import sqlite3
 import threading
 import time
@@ -17,11 +18,24 @@ CREATE TABLE IF NOT EXISTS jobs (
     detail TEXT NOT NULL DEFAULT '',
     file TEXT NOT NULL DEFAULT '',
     library TEXT NOT NULL DEFAULT '',       -- whether Jellyfin knows: pending, sent, or nothing without Jellyfin
+    tries INTEGER NOT NULL DEFAULT 0,       -- times it went back to the queue because of the connection
+    rejected INTEGER NOT NULL DEFAULT 0,    -- whether it was already tried again after an error 403
+    picture TEXT NOT NULL DEFAULT '',       -- what was really downloaded: 1080p VP9
+    copies TEXT NOT NULL DEFAULT '',        -- other files of the same video, as JSON
     queued_at INTEGER NOT NULL,             -- nanoseconds: the order of the queue
     finished_at REAL
 );
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs (status, queued_at);
+CREATE TABLE IF NOT EXISTS state (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
+ADDED = {  # after version 1.3
+    "library": "TEXT NOT NULL DEFAULT ''", "tries": "INTEGER NOT NULL DEFAULT 0", "rejected": "INTEGER NOT NULL DEFAULT 0",
+    "picture": "TEXT NOT NULL DEFAULT ''", "copies": "TEXT NOT NULL DEFAULT ''",
+}
+# Failed, and nothing newer about the same video.
+FAILED = """status = 'error'
+    AND NOT EXISTS (SELECT 1 FROM jobs AS newer WHERE newer.video_id = jobs.video_id AND newer.id > jobs.id)
+    AND video_id NOT IN (SELECT video_id FROM jobs WHERE status IN ('queued', 'downloading'))"""
 
 
 class Store:
@@ -33,8 +47,10 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._lock = threading.Lock()
         self._db.executescript(SCHEMA)
-        if "library" not in {row["name"] for row in self._db.execute("PRAGMA table_info(jobs)")}:  # from version 1.3
-            self._db.execute("ALTER TABLE jobs ADD COLUMN library TEXT NOT NULL DEFAULT ''")
+        there = {row["name"] for row in self._db.execute("PRAGMA table_info(jobs)")}
+        for name, kind in ADDED.items():
+            if name not in there:
+                self._db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
         # A write that changes nothing: it fails here, and not later, if the file cannot be written.
         self._db.execute("BEGIN IMMEDIATE")
         version = self._db.execute("PRAGMA user_version").fetchone()[0]
@@ -94,6 +110,22 @@ class Store:
 
     def library_sent(self) -> None:
         self._run("UPDATE jobs SET library = 'sent' WHERE library = 'pending'")
+
+    def count_failed(self) -> int:
+        return self._all(f"SELECT COUNT(*) AS n FROM jobs WHERE {FAILED}")[0]["n"]
+
+    def retry_failed(self) -> int:
+        """In the order in which they were added."""
+        return self._run(
+            "UPDATE jobs SET status = 'queued', error = '', detail = '', finished_at = NULL, tries = 0, rejected = 0, "
+            f"queued_at = ? + id WHERE {FAILED}", time.time_ns()).rowcount
+
+    def load(self, name: str):
+        rows = self._all("SELECT value FROM state WHERE name = ?", name)
+        return json.loads(rows[0]["value"]) if rows else None
+
+    def save(self, name: str, value) -> None:
+        self._run("INSERT OR REPLACE INTO state VALUES (?, ?)", name, json.dumps(value))
 
     def requeue_unfinished(self) -> None:
         # They keep their queued_at, so they go back in front of those that were waiting.

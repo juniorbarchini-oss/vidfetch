@@ -61,6 +61,19 @@ def link_kind(url: str) -> LinkKind:
     return "video_in_playlist" if "list" in parse_qs(urlsplit(url).query) else "video"
 
 
+CODECS = {"avc": "H.264", "h264": "H.264", "vp9": "VP9", "vp09": "VP9", "av01": "AV1", "hev": "HEVC", "hvc": "HEVC"}
+
+
+def picture(info: dict) -> str:
+    """The real quality, as YouTube names it: 1080p VP9. A wide film of 3840x1600 is 2160p there."""
+    sides = sorted(side for side in (info.get("width"), info.get("height")) if side)
+    if len(sides) < 2:
+        return ""
+    lines = max(sides[0], round(sides[1] * 9 / 16))
+    codec = next((name for start, name in CODECS.items() if (info.get("vcodec") or "").startswith(start)), "")
+    return f"{lines}p {codec}".strip()
+
+
 def build_base_cmd() -> list[str]:
     cmd = ["yt-dlp", "--js-runtimes", "deno", "--encoding", "utf-8"]
     if COOKIES_FILE.exists():
@@ -82,7 +95,7 @@ def download_cmd(job: int, video: str, quality: str, folder: Path) -> list[str]:
         # Lines with our own prefix, so as not to depend on the texts of yt-dlp.
         "--progress-template",
         "download:VFP %(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,speed,fragment_index,fragment_count})j",
-        "--print", "before_dl:VFI %(.{title,channel,uploader,channel_id,upload_date,description})j",
+        "--print", "before_dl:VFI %(.{title,channel,uploader,channel_id,upload_date,description,width,height,vcodec})j",
         "--print", "after_move:VFF %(filepath)s",
         # A live stream in progress never ends and would block the queue.
         "--match-filters", "!is_live",

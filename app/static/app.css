@@ -20,9 +20,21 @@ body {
   font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
+/* The mark of the house, very faint: after everything, or in the empty space of the login page. */
+.mark {
+  display: block;
+  width: 260px;
+  max-width: 60vw;
+  height: auto;
+  margin: 40px 0 0 auto;
+  filter: invert(1);
+  opacity: .12;
+  pointer-events: none;
+}
+.login + .mark { position: fixed; right: 4vw; bottom: 4vh; width: 420px; max-width: 40vw; }
 .page { max-width: 1240px; margin: 0 auto; padding: 24px clamp(16px, 3vw, 40px) 40px; }
 p { margin: 0; }
-h1 { margin: 0; font-size: 1.6rem; color: #ff3355; }
+h1 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 1.6rem; color: #ff3355; }
 h2 { margin: 0 0 12px; font-size: 1.05rem; }
 code { overflow-wrap: anywhere; user-select: all; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -89,6 +101,8 @@ button:disabled { opacity: .5; cursor: default; }
 }
 @keyframes spin { to { transform: rotate(1turn); } }
 
+#quality-hint { margin-top: 8px; text-align: right; }
+
 .columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 32px; margin: 28px 0; }
 .columns section + section { margin-top: 20px; }
 
@@ -119,6 +133,7 @@ main > details { border-top: 1px solid var(--line); }
 main > details > summary { padding: 14px 0; }
 main > details > :not(summary) { margin-bottom: 14px; }
 summary { cursor: pointer; }
+.info > .secondary { min-height: 38px; margin-top: 8px; font-size: .9rem; }
 .jobs summary { padding: 6px 0; color: var(--soft); font-size: .9rem; }
 pre {
   max-height: 320px;

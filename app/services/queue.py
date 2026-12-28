@@ -12,13 +12,21 @@ import urllib.request
 from collections import deque
 from pathlib import Path
 
-from app.services.errors import explain
+from app.services.errors import explain, problem
 from app.services.jellyfin import Jellyfin, JellyfinError
 from app.services.library import Library
 from app.services.store import Store
-from app.services.ytdlp import TEMP, download_cmd
+from app.services.ytdlp import TEMP, download_cmd, picture
 
-DAY = 24 * 3600
+MINUTE, HOUR, DAY = 60, 3600, 24 * 3600
+GB = 10**9
+# How long the queue waits after each failure in a row. For the disk, it looks every minute whether there is space.
+WAITS = {
+    "youtube": (30 * MINUTE, HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR),
+    "network": (MINUTE, 5 * MINUTE, 15 * MINUTE, 30 * MINUTE, HOUR),
+}
+TRIES = 5  # of the same video, each after a wait. Then the problem may be that video, and the others should go on
+REJECTED_IN_A_ROW = 3  # videos with an error 403: it is no longer about one of them
 TELL_AGAIN = 300  # seconds, if Jellyfin does not answer
 RECENT = 50
 SHOWN = 100  # of the queue, on the page
@@ -37,6 +45,20 @@ def update_ytdlp() -> None:
     subprocess.run(["yt-dlp", "-U"], capture_output=True, timeout=60, check=False)
 
 
+def ytdlp_version() -> str:
+    try:
+        return subprocess.run(["yt-dlp", "--version"], capture_output=True, text=True, timeout=30, check=False).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def free_space(folder: Path) -> int | None:
+    try:
+        return shutil.disk_usage(folder).free
+    except OSError:
+        return None
+
+
 class Current:
     """The running download. Its progress is not saved: it only matters while it lasts."""
 
@@ -47,6 +69,8 @@ class Current:
         self._before = 0  # bytes of the files that are done
         self.process = None
         self.cancelled = False
+        self.full = False  # stopped to leave space on the disk
+        self.looked = now()  # when the space was last checked
         self.info = {}
         self.files_done = 0
         self.percent = 0
@@ -90,7 +114,8 @@ class Current:
 
 class DownloadQueue:
     def __init__(self, store: Store, folder: Path, metadata=ask_metadata, update=update_ytdlp, now=time.monotonic, pause=5,
-                 library: Library | None = None, jellyfin: Jellyfin | None = None):
+                 library: Library | None = None, jellyfin: Jellyfin | None = None, clock=time.time, wait=0, min_free=0,
+                 free=free_space, version=lambda: ""):
         self.store = store
         self.folder = Path(folder)
         self.library = library or Library(self.folder)
@@ -108,6 +133,16 @@ class DownloadQueue:
         self._current: Current | None = None
         self._log = deque(maxlen=400)
         self._thread = None
+        self._clock = clock
+        self._wait = wait  # seconds between videos
+        self._next_at = now()
+        self._min_free = min_free  # bytes
+        self._free = free
+        self._ask_version = version
+        self._version = ""
+        self._outdated = False  # yt-dlp may need an update
+        self._rejected = 0  # videos in a row
+        self._hold = store.load("hold")  # why the queue is stopped, and until when
 
     # --- life ---
 
@@ -199,9 +234,49 @@ class DownloadQueue:
             found = self.store.get(job)
             if not found or found["status"] not in ("error", "cancelled") or found["video_id"] in self.waiting():
                 return False
-            self.store.update(job, status="queued", error="", detail="", finished_at=None, queued_at=time.time_ns())
+            self.store.update(job, status="queued", error="", detail="", finished_at=None, tries=0, rejected=0,
+                              queued_at=time.time_ns())
         self.wake()
         return True
+
+    def retry_failed(self) -> int:
+        with self._lock:
+            count = self.store.retry_failed()
+        self.wake()
+        return count
+
+    def resume(self) -> None:
+        """Now, without waiting. If it fails again, the next wait is still the longer one."""
+        with self._lock:
+            if self._hold:
+                self._set_hold({**self._hold, "until": 0, "need": 0})
+        self.wake()
+
+    def copies(self, video: str, keep: str) -> list[str]:
+        """Other files of the same video, from the downloads folder."""
+        found = []
+        for folder, folders, files in os.walk(self.folder):
+            if TEMP in folders:
+                folders.remove(TEMP)
+            for name in files:
+                path = os.path.join(folder, name)
+                if (m := FILE.fullmatch(name)) and m[1] == video and path != keep:
+                    found.append(os.path.relpath(path, self.folder))
+        return sorted(found)
+
+    def delete_copies(self, job: int) -> int | None:
+        """Only those that were shown, and only while the new one is there."""
+        with self._lock:
+            found = self.store.get(job)
+            if not found or found["status"] != "done" or not found["copies"] or not os.path.isfile(found["file"]):
+                return None
+            shown = json.loads(found["copies"])
+            old = [name for name in self.copies(found["video_id"], found["file"]) if name in shown]
+            for name in old:
+                os.unlink(self.folder / name)
+                self._log.append(f"Deleted the old copy: {name}")
+            self.store.update(job, copies="")
+            return len(old)
 
     def note(self, text: str) -> None:
         self._log.extend(line for line in text.splitlines() if line.strip())
@@ -225,36 +300,96 @@ class DownloadQueue:
                 "queued_total": self.store.count_queued(),
                 "recent": [self._public(job) for job in self.store.recent(RECENT)],
                 "jellyfin_error": self._jellyfin_error,
+                "paused": {name: self._hold[name] for name in ("kind", "until", "need")} if self._stopped() else None,
+                "waiting": not active and self._now() < self._next_at,
+                "failed": self.store.count_failed(),
+                "free": self._free(self.folder),
+                "ytdlp": self._version,
             }
 
     @staticmethod
     def _public(job):
-        names = ("id", "video_id", "title", "channel", "quality", "status", "error", "detail", "finished_at", "library")
-        return {name: job[name] for name in names}
+        names = ("id", "video_id", "title", "channel", "quality", "picture", "status", "error", "detail", "finished_at", "library")
+        return {**{name: job[name] for name in names}, "copies": json.loads(job["copies"] or "[]")}
+
+    # --- pauses ---
+
+    def _set_hold(self, hold):
+        self._hold = hold
+        self.store.save("hold", hold)
+
+    def _pause_queue(self, kind, need=0):
+        """"need" is the free space with which it goes on."""
+        hold = {"kind": kind, "until": None, "need": need, "step": 0}
+        if kind in WAITS:
+            if self._hold and self._hold["kind"] == kind:
+                hold["step"] = min(self._hold["step"] + 1, len(WAITS[kind]) - 1)
+            hold["until"] = self._clock() + WAITS[kind][hold["step"]]
+        self._log.append(f"The queue is paused: {kind}")
+        self._set_hold(hold)
+
+    def _stopped(self) -> bool:
+        if not self._hold:
+            return False
+        if self._hold["kind"] == "disk":
+            free = self._free(self.folder)
+            return free is not None and free < self._hold["need"]
+        return self._clock() < self._hold["until"]
+
+    def _nap(self) -> float:
+        """Until there may be something to do."""
+        times = [MINUTE]
+        if self._now() < self._next_at:
+            times.append(self._next_at - self._now())
+        if self._hold and self._hold["until"]:
+            times.append(self._hold["until"] - self._clock())
+        return max(min(times), 0.05)
+
+    def _update_now(self):
+        self._outdated = False
+        self._updated = self._now()
+        self._update()
+        self._version = self._ask_version()
+
+    def _check_space(self, current):
+        """Joining the picture and the sound needs as much space again as what was downloaded."""
+        if not self._min_free or current.full or self._now() - current.looked < 5:
+            return
+        current.looked = self._now()
+        free = self._free(self.folder)
+        if free is not None and free < self._min_free + current.downloaded:
+            with self._lock:
+                current.full = True
+                self._kill(current)
 
     # --- the thread ---
 
     def _work(self):
+        self._version = self._ask_version()
         while not self._stopping:
             self._bell.clear()
             try:
+                if self._outdated and self._now() - self._updated >= HOUR:
+                    self._update_now()
+                self._outdated = False
                 job = self._take()
                 if job:
                     self._download(job)
                     continue
                 if self._now() - self._updated >= DAY:
-                    self._updated = self._now()
-                    self._update()
+                    self._update_now()
                     continue
                 self._tell_jellyfin()
             except Exception:
                 traceback.print_exc()
                 self._bell.wait(self._pause)  # a full disk, for example: without a pause this would spin
                 continue
-            self._bell.wait(60)
+            self._bell.wait(self._nap())
 
     def _tell_jellyfin(self):
         """Once for the whole queue, because it scans everything."""
+        if self.store.count_queued() and not self._stopped():
+            return
         if not self.jellyfin.enabled or self._now() < self._tell_at or not self.store.library_pending():
             return
         try:
@@ -275,9 +410,14 @@ class DownloadQueue:
             # Nothing is running, so a job marked as such is one whose result could not be saved.
             self.store.requeue_unfinished()
             job = self.store.next()
-            if job:
-                self.store.update(job["id"], status="downloading")
-                self._current = Current(job)
+            if not job or self._stopped() or self._now() < self._next_at:
+                return None
+            free = self._free(self.folder)
+            if self._min_free and free is not None and free < self._min_free:
+                self._pause_queue("disk", self._min_free)
+                return None
+            self.store.update(job["id"], status="downloading")
+            self._current = Current(job, self._now)
             return job
 
     def _download(self, job):
@@ -295,6 +435,7 @@ class DownloadQueue:
                 self._log.append(f"— {job['title'] or job['video_id']} —")
                 for line in current.process.stdout:
                     file = self._read(current, line.strip(), output) or file
+                    self._check_space(current)
                 code = current.process.wait()
                 if file:
                     file = str(self.library.place(Path(file), job["video_id"], current.info))
@@ -308,22 +449,56 @@ class DownloadQueue:
         finally:
             with self._lock:
                 self._current = None
+                self._next_at = self._now() + self._wait
                 self._finish(job["id"], current, list(output), file)
 
     def _finish(self, job, current, output, file):
         # If the file reached its place it is complete, even if a stop was requested at the same time.
         if file:
+            copies = self.copies(current.job["video_id"], file) if current.job["again"] else []
             self.store.update(job, status="done", file=file, finished_at=time.time(),
-                              library="pending" if self.jellyfin.enabled else "")
+                              library="pending" if self.jellyfin.enabled else "", copies=json.dumps(copies) if copies else "")
+            self._works()
         elif current.cancelled:
             self.store.update(job, status="cancelled", finished_at=time.time())
-        elif self._stopping:
+        elif self._stopping or self._back_to_queue(current, "disk" if current.full else problem(output)):
             return
         else:
             self.store.update(
                 job, status="error", error=explain(output), detail="\n".join(output)[-4000:], finished_at=time.time())
             return  # what is already downloaded is useful for a retry
         self._clean(job)
+
+    def _works(self):
+        """YouTube answered, so the waits start again from the shortest."""
+        self._rejected = 0
+        if self._hold:
+            self._set_hold(None)
+
+    def _back_to_queue(self, current, kind) -> bool:
+        """If the problem is not that video, it keeps its place and what was already downloaded."""
+        job = current.job
+        change = {"tries": job["tries"] + 1}
+        again = job["tries"] < TRIES
+        if kind == "disk":
+            change = {}
+            free = self._free(self.folder) or 0
+            self._pause_queue("disk", max(free, self._min_free) + GB)  # with a margin, so as not to stop again at once
+        elif kind in WAITS and again:
+            self._pause_queue(kind)
+        elif kind == "rejected" and not job["rejected"]:
+            change = {"rejected": 1}
+            self._outdated = True
+        elif kind == "rejected" and self._rejected + 1 >= REJECTED_IN_A_ROW and again:
+            self._pause_queue("youtube")
+        else:
+            if kind == "rejected":
+                self._rejected += 1
+            elif kind is None:
+                self._works()
+            return False
+        self.store.update(job["id"], status="queued", **change)
+        return True
 
     def _read(self, current, line, output):
         """Returns the path of the video once it is in its place."""
@@ -333,7 +508,8 @@ class DownloadQueue:
         elif kind == "VFI":
             info = current.info = json.loads(rest)
             self.store.update(
-                current.job["id"], title=info.get("title") or "", channel=info.get("channel") or info.get("uploader") or "")
+                current.job["id"], title=info.get("title") or "", channel=info.get("channel") or info.get("uploader") or "",
+                picture=picture(info))
         elif kind == "VFF":
             return rest
         elif line:

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.0 — 2026-12-28
+
+- The queue pauses by itself when YouTube limits the connection, there is no internet or the disk is almost full, instead of losing every video. It goes on by itself later, or when you press "Resume now".
+- Waits 20 seconds between videos (`VIDFETCH_WAIT`).
+- Shows the free space, and always leaves 10 GB free (`VIDFETCH_MIN_FREE_GB`).
+- "Retry all" for the videos that failed.
+- After an error 403, updates `yt-dlp` and tries that video again once.
+- Clearer messages when YouTube limits the connection: they no longer ask for a cookies file.
+- Shows the real quality of each video, such as 1080p VP9. "Best (4K)" is now "Best available".
+- After "Download again", offers to delete the old copy if it is still there.
+- Logo and icons for the browser tab and the home screen.
+
 ## 1.4.1 — 2026-12-28
 
 - The progress bar no longer jumps to 90% at the start of long videos that YouTube sends in pieces.

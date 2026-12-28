@@ -1,9 +1,17 @@
 """Explains the usual yt-dlp errors in plain words. The first rule that matches wins."""
 import re
 
+FULL = r"No space left on device"
+LIMITED = r"HTTP Error 429|Too Many Requests"
+ROBOT = r"not a bot"
+REJECTED = r"HTTP Error 403|Requested format is not available"
+OFFLINE = r"name resolution|Network is unreachable|Connection refused|timed out|Failed to resolve"
+
 RULES = [
-    (r"No space left on device", "There is no space left on the disk."),
-    (r"not a bot|cookies are no longer valid", "YouTube wants to check that you are not a robot. Renew the cookies file."),
+    (FULL, "There is no space left on the disk."),
+    (LIMITED, "YouTube is limiting this connection, because of too many requests in a short time. It usually passes in a few hours."),
+    (r"cookies are no longer valid", "The YouTube cookies have expired. Renew the cookies file, or delete it."),
+    (ROBOT, "YouTube is asking this connection to prove that it is not a robot. It usually passes in a few hours."),
     (r"confirm your age|age.restricted", "The video is age-restricted. It needs a cookies file from your account."),
     (r"members.only|Join this channel", "The video is only for channel members."),
     (r"Private video|video is private", "The video is private."),
@@ -12,12 +20,11 @@ RULES = [
     (r"Premieres in|live event will begin|Premiere will begin", "The video has not been released yet."),
     (r"removed by the uploader|has been removed|account.*terminated", "The video was removed."),
     (r"not available in your country|blocked it in your country", "The video is blocked in your country."),
-    (r"Requested format is not available", "YouTube did not offer the video in a usable format. Restart the container to update yt-dlp, then retry."),
+    (r"Requested format is not available", "YouTube did not offer the video in a usable format. It was tried with yt-dlp up to date."),
     (r"does not have a .* tab", "The channel has no regular videos. Try the link of its Shorts or live streams."),
     (r"Video unavailable|not available", "The video is not available."),
-    (r"HTTP Error 429|Too Many Requests", "YouTube received too many requests. Try again later."),
-    (r"HTTP Error 403", "YouTube rejected the download (error 403). Restart the container to update yt-dlp, then retry."),
-    (r"name resolution|Network is unreachable|Connection refused|timed out|Failed to resolve", "There is no connection to YouTube. Check the internet connection of the server."),
+    (r"HTTP Error 403", "YouTube rejected the download (error 403), also with yt-dlp up to date. Try again later."),
+    (OFFLINE, "There is no connection to YouTube. Check the internet connection of the server."),
     (r"Permission denied", "The downloads folder cannot be written. Check its permissions."),
 ]
 
@@ -28,3 +35,15 @@ def explain(lines, otherwise="Could not download it. See the technical details."
         if re.search(pattern, text, re.IGNORECASE):
             return message
     return otherwise
+
+
+def problem(lines) -> str | None:
+    """What went wrong when it is not only about this video, so that the queue does not lose the others too."""
+    text = "\n".join(lines)
+    errors = "\n".join(line for line in lines if line.startswith("ERROR"))
+    for kind, pattern, where in (
+        ("disk", FULL, text), ("youtube", f"{LIMITED}|{ROBOT}", text), ("rejected", REJECTED, errors), ("network", OFFLINE, errors),
+    ):
+        if re.search(pattern, where, re.IGNORECASE):
+            return kind
+    return None

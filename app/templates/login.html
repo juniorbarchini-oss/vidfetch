@@ -5,11 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0f0f0f">
   <title>Log in to VidFetch</title>
+  <link rel="icon" href="/static/brand/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
+  <link rel="manifest" href="/static/manifest.json">
   <link rel="stylesheet" href="/static/app.css?v={{ version }}">
 </head>
 <body>
   <main class="login">
-    <h1>VidFetch</h1>
+    <h1><img src="/static/brand/logo-mark.svg" alt="" width="40" height="40">VidFetch</h1>
     <form id="login">
       <label for="password">Password</label>
       <input id="password" type="password" autocomplete="current-password" required autofocus>
@@ -17,6 +20,7 @@
       <p id="error" class="bad" role="alert"></p>
     </form>
   </main>
+  <img class="mark" src="/static/brand/watermark.svg" alt="" width="420" height="282">
   <script src="/static/login.js?v={{ version }}"></script>
 </body>
 </html>

@@ -5,12 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0f0f0f">
   <title>VidFetch</title>
+  <link rel="icon" href="/static/brand/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/brand/apple-touch-icon.png">
+  <link rel="manifest" href="/static/manifest.json">
   <link rel="stylesheet" href="/static/app.css?v={{ version }}">
 </head>
 <body>
   <div class="page">
     <header class="top">
-      <h1>VidFetch</h1>
+      <h1><img src="/static/brand/logo-mark.svg" alt="" width="40" height="40">VidFetch</h1>
       {% if locked %}<button id="logout" type="button" class="quiet">Log out</button>{% endif %}
     </header>
 
@@ -25,16 +28,18 @@
           <option value="1080">1080p</option>
           <option value="720">720p</option>
           <option value="480">480p</option>
-          <option value="max">Best (4K)</option>
+          <option value="max">Best available</option>
         </select>
         <button id="send" type="submit">Download</button>
       </form>
+      <p id="quality-hint" class="about" hidden>Up to 4K when the video has it, in MKV. Some TVs may not play it.</p>
+      <div id="paused" class="notice bad" role="status" hidden></div>
       <div id="notice" class="notice" role="status" hidden></div>
 
       <div class="columns">
         <div>
           <section aria-labelledby="active-title">
-            <h2 id="active-title">Downloading</h2>
+            <div class="section-head"><h2 id="active-title">Downloading</h2></div>
             <ul id="active" class="jobs"></ul>
           </section>
           <section aria-labelledby="queue-title">
@@ -46,7 +51,10 @@
           </section>
         </div>
         <section aria-labelledby="recent-title">
-          <h2 id="recent-title">Recent</h2>
+          <div class="section-head">
+            <h2 id="recent-title">Recent</h2>
+            <button id="retry-all" type="button" class="quiet" hidden></button>
+          </div>
           <p id="jellyfin" class="bad" role="status" hidden></p>
           <ul id="recent" class="jobs"></ul>
         </section>
@@ -73,8 +81,10 @@
     <footer class="version">
       <p>Version {{ version }}. <span id="version-box" role="status">Not checked yet.</span>
         <a id="version-link" target="_blank" rel="noopener" hidden>See what's new</a></p>
+      <p id="server"></p>
       <button id="version-btn" type="button" class="quiet">Check for updates</button>
     </footer>
+    <img class="mark" src="/static/brand/watermark.svg" alt="" width="420" height="282">
   </div>
   <script src="/static/app.js?v={{ version }}"></script>
 </body>
